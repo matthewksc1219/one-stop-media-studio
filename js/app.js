@@ -16,7 +16,7 @@
     try { (store || localStorage).setItem(key, JSON.stringify(val)); return true; }
     catch (e) { toast(t('ui.storageFull')); return false; }
   }
-  var settings = Object.assign({ fontScale: 1, contrast: false, reduceMotion: false, sen: false, ageMode: 'adult', mode: 'simple', onboarded: false, keySlots: Core.DEFAULT_KEY_SLOTS },
+  var settings = Object.assign({ fontScale: 1, contrast: false, reduceMotion: false, sen: false, focus: false, premium: false, ageMode: 'adult', mode: 'simple', onboarded: false, keySlots: Core.DEFAULT_KEY_SLOTS },
     loadJSON('oms-settings', {}));
   var projects = loadJSON('oms-projects', []);
   var currentId = loadJSON('oms-current', null);
@@ -105,6 +105,27 @@
   }
   function isChild() { return settings.ageMode === 'child' || (project() && project().ageMode === 'child'); }
   function advanced() { return settings.mode === 'advanced' && !isChild(); }
+  /* Ad demo slots (v1.3.1): placeholder only — no real ad script, no
+     tracking, no data collection. Visibility rules live in Core.adsVisible
+     (child/elder/SEN/focus/premium auto-hide). Closing hides for this visit. */
+  var adsClosed = false;
+  function adSlotHtml(slotId) {
+    var st = { ageMode: isChild() ? 'child' : settings.ageMode, sen: settings.sen, focus: settings.focus, premium: settings.premium, adsClosedSession: adsClosed };
+    if (!Core.adsVisible(st)) return '';
+    return '<aside class="adslot" data-ad-slot="' + esc(slotId) + '" aria-label="' + esc(t('ads.label')) + '">' +
+      '<div class="adslot-head"><span class="adslot-label">' + esc(t('ads.label')) + '</span>' +
+      '<button type="button" class="adslot-close" data-ad-close aria-label="' + esc(t('ads.close')) + '">✕</button></div>' +
+      '<p class="muted small">' + esc(t(Core.adNoticeKey(st))) + '</p></aside>';
+  }
+  function bindAdSlots() {
+    $$('[data-ad-close]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        adsClosed = true;
+        $$('.adslot').forEach(function (el) { el.remove(); });
+        toast(t('ads.closedToast'));
+      });
+    });
+  }
 
   /* ---------- API keys (browser only) ---------- */
   var keys = [];
@@ -233,6 +254,7 @@
     else if (view === 'keys') main.innerHTML = viewKeys(), bindKeys();
     else if (view === 'agent') main.innerHTML = viewAgent(), bindAgent();
     else if (view === 'settings') main.innerHTML = viewSettings(), bindSettings();
+    bindAdSlots();
     window.scrollTo(0, 0);
   }
 
@@ -252,7 +274,8 @@
       (p ? '<div class="card"><h2>📁 ' + esc(p.name) + '</h2><p class="muted">' + esc(p.idea || '') + '</p>' +
         '<div class="btnrow"><button type="button" class="btn primary" id="continueProject">' + esc(t('common.keep')) + '</button></div></div>' : '') +
       '<div class="card"><h2>💡 ' + esc(t('nav.ideas')) + t('ui.homeIdeasDesc') +
-      '<div class="btnrow"><button type="button" class="btn" id="goIdeas">' + esc(t('ideas.inspire')) + '</button></div></div>';
+      '<div class="btnrow"><button type="button" class="btn" id="goIdeas">' + esc(t('ideas.inspire')) + '</button></div></div>' +
+      adSlotHtml('home-bottom');
   }
   function outputLabel(id) {
     var map = { image: t('image.only'), video: t('video.make'), both: t('video.both') };
@@ -776,7 +799,7 @@
       t('ui.hashtagPre') + esc(p.brief.purpose) + t('ui.hashtagPost') +
       t('ui.qc1') +
       t('ui.qc2') +
-      uploadGuideHtml(p) +
+      uploadGuideHtml(p) + adSlotHtml('done') +
       (advanced() ? t('ui.interop') +
         t('ui.interopComfy') +
         t('ui.interopMpt') +
@@ -1781,8 +1804,14 @@
       '<label class="field"><span><input type="checkbox" id="setContrast" style="width:auto" ' + (settings.contrast ? 'checked' : '') + '> ' + esc(t('settings.contrast')) + '</span></label>' +
       '<label class="field"><span><input type="checkbox" id="setMotion" style="width:auto" ' + (settings.reduceMotion ? 'checked' : '') + '> ' + esc(t('settings.motion')) + '</span></label>' +
       '<label class="field"><span><input type="checkbox" id="setSen" style="width:auto" ' + (settings.sen ? 'checked' : '') + '> ' + esc(t('settings.sen')) + '</span></label>' +
+      '<label class="field"><span><input type="checkbox" id="setFocus" style="width:auto" ' + (settings.focus ? 'checked' : '') + '> ' + esc(t('settings.focus')) + '</span></label>' +
       '<div class="btnrow"><button type="button" class="btn primary" id="setSave">' + esc(t('common.save')) + '</button>' +
       '<button type="button" class="btn" id="setWizard">🧭 ' + esc(t('home.guide')) + '</button></div></div>' +
+      (isChild() ? '' :
+        '<div class="card"><h2>⭐ ' + esc(t('premium.title')) + '</h2>' +
+        '<p>' + esc(t('premium.desc')) + '</p><p class="muted">' + esc(t('premium.features')) + '</p>' +
+        '<label class="field"><span><input type="checkbox" id="setPremium" style="width:auto" ' + (settings.premium ? 'checked' : '') + '> ' + esc(t('premium.toggle')) + '</span></label>' +
+        '<p class="muted small">' + esc(t('premium.demoNote')) + '</p></div>') +
       t('ui.privacyCard');
   }
   function bindSettings() {
@@ -1793,6 +1822,9 @@
       settings.contrast = $('#setContrast').checked;
       settings.reduceMotion = $('#setMotion').checked;
       settings.sen = $('#setSen').checked;
+      settings.focus = $('#setFocus').checked;
+      var prem = $('#setPremium');
+      if (prem) { settings.premium = prem.checked; if (settings.premium) toast(t('premium.on')); }
       saveSettings(); render(); toast(t('common.saved'));
     });
     $('#setWizard').addEventListener('click', function () { startWizard(); });

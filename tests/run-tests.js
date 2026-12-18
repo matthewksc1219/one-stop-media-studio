@@ -204,7 +204,7 @@ test('provider links are official domains only', () => {
   });
   assert.strictEqual(Core.providerById('gemini').hkUnsupported, true);
 });
-test('version is 1.3.0', () => assert.strictEqual(Core.VERSION, '1.3.0'));
+test('version is 1.3.1', () => assert.strictEqual(Core.VERSION, '1.3.1'));
 test('recommended combos 1/3/5 with strengths split', () => {
   const combos = Core.recommendCombos({ region: 'hk', budget: 'low', tech: 'beginner' });
   assert.deepStrictEqual(combos.map(c => c.tier), ['free', 'privacy', 'balanced', 'pro']);
@@ -465,6 +465,43 @@ test('local UI wired: badge, install guide, no-key form, local/cloud column', ()
    'isLocalProvider', 'isLocalUrl'].forEach(fn => assert.ok(app.includes(fn), fn));
   const css = fs.readFileSync(path.join(root, 'css/app.css'), 'utf8');
   assert.ok(css.includes('.badge.local'));
+});
+
+
+console.log('Monetization (v1.3.1)');
+test('ads hidden for child/elder/SEN/focus/premium/closed, shown for adult free', () => {
+  assert.strictEqual(Core.adsVisible({ ageMode: 'adult' }), true);
+  assert.strictEqual(Core.adsVisible({ ageMode: 'teen' }), true);
+  assert.strictEqual(Core.adsVisible({ ageMode: 'child' }), false);
+  assert.strictEqual(Core.adsVisible({ ageMode: 'elder' }), false);
+  assert.strictEqual(Core.adsVisible({ ageMode: 'adult', sen: true }), false);
+  assert.strictEqual(Core.adsVisible({ ageMode: 'adult', focus: true }), false);
+  assert.strictEqual(Core.adsVisible({ ageMode: 'adult', premium: true }), false);
+  assert.strictEqual(Core.adsVisible({ ageMode: 'adult', adsClosedSession: true }), false);
+  assert.strictEqual(Core.adNoticeKey({ ageMode: 'teen' }), 'ads.teenNote');
+  assert.strictEqual(Core.adNoticeKey({ ageMode: 'adult' }), 'ads.demoNote');
+});
+test('no fake publisher id, no external ad script, slots wired', () => {
+  assert.strictEqual(Core.MONETIZATION.adsenseClientId, '');
+  assert.deepStrictEqual(Core.MONETIZATION.adSlots, ['home-bottom', 'done']);
+  const all = ['index.html', 'js/app.js', 'js/core.js', 'js/media.js', 'css/app.css', 'sw.js']
+    .map(f => fs.readFileSync(path.join(root, f), 'utf8')).join('\n');
+  assert.ok(!/ca-pub-\d+/.test(all), 'fake publisher id found');
+  assert.ok(!/googlesyndication|pagead2|adsbygoogle|doubleclick/i.test(all), 'real ad script found');
+  const app = fs.readFileSync(path.join(root, 'js/app.js'), 'utf8');
+  ['adSlotHtml', "adSlotHtml('home-bottom')", "adSlotHtml('done')", 'data-ad-close',
+   'setPremium', 'setFocus', 'adsClosed', 'premium.demoNote'].forEach(x => assert.ok(app.includes(x), x));
+  const css = fs.readFileSync(path.join(root, 'css/app.css'), 'utf8');
+  assert.ok(css.includes('.adslot'));
+});
+test('monetization strings trilingual + docs present', () => {
+  ['ads.label', 'ads.demoNote', 'ads.teenNote', 'ads.close', 'premium.title',
+   'premium.features', 'premium.toggle', 'premium.demoNote', 'settings.focus'].forEach(k => {
+    const e = I18n.STRINGS[k];
+    assert.ok(e && e['zh-Hant'] && e['zh-Hans'] && e.en, k);
+  });
+  const doc = fs.readFileSync(path.join(root, 'docs/MONETIZATION.md'), 'utf8');
+  ['繁體中文', '简体中文', 'English', 'AdSense', 'adsenseClientId'].forEach(x => assert.ok(doc.includes(x), x));
 });
 
 console.log('Secret scan');

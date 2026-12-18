@@ -20,7 +20,7 @@ REQUIRED = [
     "index.html", "css/app.css", "js/core.js", "js/i18n.js", "js/media.js", "js/app.js",
     "manifest.webmanifest", "sw.js", "assets/icon.svg",
     "README.md", "README.zh-CN.md", "README.en.md", "LICENSE",
-    "docs/PRODUCT_COMPARISON.md", "docs/PLATFORM_RECOMMENDATION.md",
+    "docs/PRODUCT_COMPARISON.md", "docs/PLATFORM_RECOMMENDATION.md", "docs/MONETIZATION.md",
     ".github/workflows/ci.yml", ".github/workflows/pages.yml",
     "scripts/automate.py", "tests/run-tests.js",
 ]
