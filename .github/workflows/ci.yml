@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -25,3 +26,16 @@ jobs:
           node tests/smoke-dom.js
       - name: Automation pipeline dry check
         run: python3 scripts/automate.py --check-only
+      - name: Upload web app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: one-stop-media-studio-web
+          path: |
+            index.html
+            css
+            js
+            assets
+            manifest.webmanifest
+            sw.js
+            README.md
+            LICENSE
