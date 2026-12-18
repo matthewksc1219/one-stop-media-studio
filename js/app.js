@@ -148,7 +148,7 @@
     if (!k) return Promise.reject(new Error('no-key'));
     return fetch(k.baseUrl.replace(/\/$/, '') + '/chat/completions', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + k.key },
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + (k.key || 'local') },
       body: JSON.stringify({ model: k.chatModel || k.model, messages: [{ role: 'user', content: prompt }], temperature: 0.7 })
     }).then(function (r) {
       if (!r.ok) return httpError(r);
@@ -158,10 +158,14 @@
   function aiImage(prompt, aspect) {
     var k = keyForRole('畫面生成', 'image');
     if (!k) return Promise.reject(new Error('no-key'));
+    /* ComfyUI / AUTOMATIC1111 use their own workflow APIs, not the OpenAI
+       images endpoint: fail honestly and keep the local illustration. */
+    if (k.provider === 'comfyui' || k.provider === 'a1111')
+      return Promise.reject(new Error('local-image-workflow'));
     var size = aspect === '9:16' ? '1024x1536' : aspect === '16:9' ? '1536x1024' : '1024x1024';
     return fetch(k.baseUrl.replace(/\/$/, '') + '/images/generations', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + k.key },
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + (k.key || 'local') },
       body: JSON.stringify({ model: k.imageModel || k.model, prompt: prompt, size: size, n: 1 })
     }).then(function (r) {
       if (!r.ok) return httpError(r);
@@ -1203,7 +1207,8 @@
     var pr = Core.providerById(entry.provider);
     var testPath = pr ? pr.testPath : '/models';
     if (!testPath || !entry.baseUrl) return Promise.resolve({ ok: null });
-    return fetch(entry.baseUrl.replace(/\/$/, '') + testPath, { headers: authHeaders(entry.provider, entry.key) })
+    var headers = entry.key ? authHeaders(entry.provider, entry.key) : {};
+    return fetch(entry.baseUrl.replace(/\/$/, '') + testPath, { headers: headers })
       .then(function (r) { return { ok: r.ok, status: r.status }; })
       .catch(function () { return { ok: false, status: 0 }; });
   }
@@ -1239,8 +1244,8 @@
     var providers = Core.PROVIDERS.filter(function (pr) { return pr.id !== 'local'; });
     var sel = pastePrefill.providerId || 'groq';
     var pr = Core.providerById(sel) || providers[0];
-    return '<div class="card"><h2>🔑 ' + esc(t('agent.pasteTitle')) + '</h2>' +
-      '<p class="muted">' + esc(t('agent.pasteHelp')) + '</p>' +
+    return '<div class="card"><h2>🔑 ' + esc(t(Core.isLocalProvider(pr) ? 'agent.pasteTitleLocal' : 'agent.pasteTitle')) + '</h2>' +
+      '<p class="muted">' + esc(t('agent.pasteHelp')) + '</p><div id="gfLocalInfo">' + localInfoHtml(pr) + '</div>' +
       '<label class="field"><span>API Key</span>' +
       '<input id="gfKey" type="password" autocomplete="off" placeholder="sk-… / gsk_… / r8_…"></label>' +
       '<div id="gfDetect" class="muted" aria-live="polite"></div>' +
@@ -1262,7 +1267,7 @@
       '<label class="field"><span>' + esc(t('field.imageModel')) + '</span><input id="gfImageModel" value="' + esc(pr.imageModel) + '"></label></details>' +
       '<label class="field"><span><input type="checkbox" id="gfRemember" style="width:auto"> ' + esc(t('field.remember')) + '</span></label>' +
       '<div class="btnrow"><button type="button" class="btn" id="gfTest">🧪 ' + esc(t('agent.testFirst')) + '</button>' +
-      '<button type="button" class="btn primary" id="gfSave">' + esc(t('agent.saveKey')) + '</button></div>' +
+      '<button type="button" class="btn primary" id="gfSave">' + esc(t(Core.isLocalProvider(pr) ? 'agent.localSave' : 'agent.saveKey')) + '</button></div>' +
       '<p class="muted small">' + esc(t('keys.costWarn')) + '</p>' +
       '<p id="gfMsg" class="muted" aria-live="polite"></p></div>';
   }
@@ -1287,6 +1292,8 @@
     $('#gfChatModel').value = pr.chatModel;
     $('#gfImageModel').value = pr.imageModel;
     if (!$('#gfName').value.trim()) $('#gfName').placeholder = providerLabel(pr);
+    var li = $('#gfLocalInfo'); if (li) li.innerHTML = localInfoHtml(pr);
+    var ki = $('#gfKey'); if (ki) ki.placeholder = Core.isLocalProvider(pr) ? t('agent.localNoKey') : 'sk-… / gsk_… / r8_…';
     $('#gfHkWarn').innerHTML = pr.hkUnsupported
       ? '<div class="notice warnbox">' + esc(t('agent.hkUnsupported')) + '</div>' : '';
   }
@@ -1322,12 +1329,15 @@
     $('#gfTest').addEventListener('click', function () {
       var entry = gfEntry();
       var msg = $('#gfMsg');
-      if (!entry.key || entry.key.length < 8) { msg.textContent = t('agent.pasteTitle') + '…'; return; }
-      if (!confirm(t('keys.costWarn'))) return;
+      var pr = Core.providerById(entry.provider);
+      var isLocal = Core.isLocalProvider(pr) || Core.isLocalUrl(entry.baseUrl);
+      if (!isLocal && (!entry.key || entry.key.length < 8)) { msg.textContent = t('agent.pasteTitle') + '…'; return; }
+      if (!isLocal && !confirm(t('keys.costWarn'))) return;
       msg.textContent = t('agent.testing');
       testKeyConnection(entry).then(function (res) {
         if (res.ok === null) msg.textContent = t('agent.testNoPath');
         else if (res.ok) msg.textContent = t('agent.testOk');
+        else if (isLocal) msg.textContent = t('agent.localTestFail');
         else if (Core.classifyApiError(res.status, '').kind === 'quota') msg.textContent = t('error.quotaGentle');
         else msg.textContent = t('agent.testFail') + (res.status ? ' (HTTP ' + res.status + ')' : '');
       });
@@ -1387,7 +1397,7 @@
         '<p class="muted">' + esc(t('agent.freeFirstNote')) + '</p></div>' +
         recs.map(function (rec) {
           var pr = Core.providerById(rec.providerId);
-          return '<div class="card agentcard"><h2>' + esc(providerLabel(pr)) + freeBadgeHtml(pr) + '</h2>' +
+          return '<div class="card agentcard"><h2>' + esc(providerLabel(pr)) + localBadgeHtml(pr) + freeBadgeHtml(pr) + '</h2>' +
             '<p><strong>' + esc(t('agent.why')) + '：</strong>' +
             rec.reasons.map(function (r) { return esc(t('agent.reason.' + r)); }).join('；') + '</p>' +
             '<p><strong>' + esc(t('agent.strength')) + '：</strong>' + esc(strengthText(pr)) +
@@ -1398,10 +1408,11 @@
             '<dt>' + esc(t('agent.difficulty')) + '</dt><dd>' + esc(t('agent.diff' + pr.difficulty)) + '</dd>' +
             '<dt>' + esc(t('agent.card')) + '</dt><dd>' + esc(t('agent.card.' + pr.card)) + '</dd></dl>' +
             (pr.hkUnsupported ? '<div class="notice warnbox">' + esc(t('agent.hkUnsupported')) + '</div>' : '') +
+            localInfoHtml(pr) +
             '<div class="btnrow">' +
             (pr.id === 'local'
               ? '<button type="button" class="btn primary" id="agentUseLocal">' + esc(t('agent.useLocal')) + '</button>'
-              : '<button type="button" class="btn primary" data-agent-apply="' + pr.id + '">' + esc(t('agent.apply')) + '</button>' +
+              : '<button type="button" class="btn primary" data-agent-apply="' + pr.id + '">' + esc(t(Core.isLocalProvider(pr) ? 'agent.applyLocal' : 'agent.apply')) + '</button>' +
                 (pr.signupUrl ? '<a class="btn" href="' + esc(pr.signupUrl) + '" target="_blank" rel="noopener noreferrer">' +
                   esc(t('agent.official')) + '</a>' : '')) +
             '</div></div>';
@@ -1413,8 +1424,10 @@
     if (guide.phase === 'signup') {
       var pr2 = Core.providerById(guide.providerId);
       var steps = Core.signupSteps(guide.providerId);
-      return head + '<div class="card"><h2>' + esc(t('agent.signupTitle')) + '：' + esc(providerLabel(pr2)) + '</h2>' +
-        '<div class="notice warnbox">' + esc(t('agent.safety')) + '</div>' +
+      var isLocal2 = Core.isLocalProvider(pr2);
+      return head + '<div class="card"><h2>' + esc(t(isLocal2 ? 'agent.installTitle' : 'agent.signupTitle')) + '：' + esc(providerLabel(pr2)) + localBadgeHtml(pr2) + '</h2>' +
+        '<div class="notice warnbox">' + esc(t(isLocal2 ? 'agent.localSafety' : 'agent.safety')) + '</div>' +
+        localInfoHtml(pr2) +
         '<ol class="checklist">' + steps.map(function (step, i) {
           return '<li><label><input type="checkbox" data-signup-step="' + step + '" ' +
             (guide.checked[step] ? 'checked' : '') + '> <span>' + esc(t('agent.step.' + step)) + '</span></label></li>';
@@ -1426,7 +1439,7 @@
           ? '<a class="btn" href="' + esc(pr2.keysUrl) + '" target="_blank" rel="noopener noreferrer">API Keys ↗</a>' : '') +
         '<button type="button" class="btn" id="agentReadSteps">🔊 ' + esc(t('common.read')) + '</button></div>' +
         '<div class="btnrow"><button type="button" class="btn" id="agentBackResults">← ' + esc(t('common.back')) + '</button>' +
-        '<button type="button" class="btn primary" id="agentGotKey">' + esc(t('agent.gotKey')) + '</button></div></div>';
+        '<button type="button" class="btn primary" id="agentGotKey">' + esc(t(isLocal2 ? 'agent.localReady' : 'agent.gotKey')) + '</button></div></div>';
     }
     if (guide.phase === 'paste') {
       return head + pasteFormHtml() +
@@ -1532,6 +1545,16 @@
     if (Core.isPaidOptional(pr)) return ' <span class="badge paid">' + esc(t('agent.paidOptional')) + '</span>';
     return '';
   }
+  function localBadgeHtml(pr) {
+    return Core.isLocalProvider(pr) ? ' <span class="badge local">' + esc(t('agent.localBadge')) + '</span>' : '';
+  }
+  function localInfoHtml(pr) {
+    if (!Core.isLocalProvider(pr)) return '';
+    return '<div class="notice">' + esc(t('agent.localKeysNote')) + '<br>' +
+      '<strong>' + esc(t('agent.hardware')) + '：</strong>' + esc(t('agent.hardware.' + pr.hardware)) +
+      '<br><strong>' + esc(t('agent.modelSize')) + '：</strong>' + esc(t('agent.modelSize.' + pr.modelSize)) +
+      '<br>' + esc(t('agent.localTradeoff')) + '</div>';
+  }
   function combosHtml(answers) {
     var combos = Core.recommendCombos(answers || {});
     return '<div class="card"><h2>🧩 ' + esc(t('agent.comboTitle')) + '</h2>' +
@@ -1542,7 +1565,7 @@
           '</h3><div class="coverage">' +
           combo.slots.map(function (slot) {
             var pr = Core.providerById(slot.providerId);
-            return '<div class="covrow"><span class="covrole">' + esc(providerLabel(pr)) + freeBadgeHtml(pr) + '</span>' +
+            return '<div class="covrow"><span class="covrole">' + esc(providerLabel(pr)) + localBadgeHtml(pr) + freeBadgeHtml(pr) + '</span>' +
               '<span class="covstatus">' + slot.roles.map(roleLabel).map(esc).join('、') + '<br>' +
               '<span class="muted small">' + esc(t('agent.why.' + slot.why)) + '｜' + esc(strengthText(pr)) + '</span></span>' +
               (pr.id !== 'local' && !isChild()
@@ -1553,12 +1576,14 @@
   }
   function advantageTableHtml() {
     var rows = Core.sortedProvidersFreeFirst().map(function (pr) {
-      return '<tr><td><strong>' + esc(providerLabel(pr)) + '</strong>' +
+      return '<tr><td><strong>' + esc(providerLabel(pr)) + '</strong>' + localBadgeHtml(pr) +
         (pr.hkUnsupported ? '<br><span class="muted small">' + esc(t('agent.hkUnsupported')) + '</span>' : '') + '</td>' +
         '<td>' + pr.roles.map(roleLabel).map(esc).join('、') + '</td>' +
-        '<td>' + esc(strengthText(pr)) + '<br><span class="muted small">' + esc(t('agent.bestFor')) + '：' + esc(bestForText(pr)) + '</span></td>' +
+        '<td>' + esc(strengthText(pr)) + '<br><span class="muted small">' + esc(t('agent.bestFor')) + '：' + esc(bestForText(pr)) +
+        (Core.isLocalProvider(pr) ? '<br>' + esc(t('agent.hardware')) + '：' + esc(t('agent.hardware.' + pr.hardware)) : '') + '</span></td>' +
         '<td>' + esc(t('agent.freePaid.' + (pr.pricing === 'free' ? 'free' : Core.isFreeStart(pr) ? 'freeTier' : 'paid'))) +
         '<br><span class="muted small">' + esc(t('agent.pricing.' + pr.pricing)) + '</span></td>' +
+        '<td>' + esc(t(pr.id === 'local' || Core.isLocalProvider(pr) ? 'agent.localCol' : 'agent.cloudCol')) + '</td>' +
         '<td>' + esc(t('agent.region.' + pr.region)) + '</td>' +
         '<td>' + esc(t('agent.diff' + pr.difficulty)) + '</td></tr>';
     }).join('');
@@ -1566,19 +1591,20 @@
       '<p class="muted">' + esc(t('agent.advantageNote')) + '</p>' +
       '<div class="tablewrap"><table><tr><th>' + esc(t('agent.colPlatform')) + '</th><th>' + esc(t('agent.colRoles')) +
       '</th><th>' + esc(t('agent.colStrength')) + '</th><th>' + esc(t('agent.colFreePaid')) + '</th><th>' +
-      esc(t('agent.colRegion')) + '</th><th>' + esc(t('agent.colDifficulty')) + '</th></tr>' + rows + '</table></div></details>';
+      esc(t('agent.colLocalCloud')) + '</th><th>' + esc(t('agent.colRegion')) + '</th><th>' + esc(t('agent.colDifficulty')) + '</th></tr>' + rows + '</table></div></details>';
   }
   function routingHtml() {
     var p = project();
     var tasks = ['script', 'coach', 'storyboard', 'image', 'video', 'voice', 'review'];
     return '<div class="card"><h2>🔀 ' + esc(t('agent.routing')) + '</h2>' +
-      '<p class="muted">' + esc(t('agent.routingNote')) + '</p><div class="coverage">' +
+      '<p class="muted">' + esc(t('agent.routingNote')) + '</p>' +
+      '<div class="notice">' + esc(t('agent.routingPrivacyNote')) + '</div><div class="coverage">' +
       tasks.map(function (task) {
         var route = Core.routeTask(task, keys);
         var pr = Core.providerById(route.providerId);
         var override = p && p.routing && p.routing[task];
         return '<div class="covrow"><span class="covrole">' + esc(t('agent.task.' + task)) + '</span>' +
-          '<span class="covstatus"><strong>' + esc(route.keyName || providerLabel(pr)) + '</strong>' +
+          '<span class="covstatus"><strong>' + esc(route.keyName || providerLabel(pr)) + '</strong>' + localBadgeHtml(pr) +
           (route.keyName ? '（' + esc(providerLabel(pr)) + '）' : '') + '<br><span class="muted small">' +
           esc(t('agent.route.' + route.why)) + '｜' + esc(strengthText(pr)) + '</span></span>' +
           (keys.length && p
@@ -1682,7 +1708,8 @@
       '<div class="btnrow"><button type="button" class="btn primary" id="kAdd">' + esc(t('keys.add')) + '</button></div>' +
       '<p id="kMsg" class="muted"></p></details>' +
       keys.map(function (k, i) {
-        return '<div class="card"><strong>' + esc(k.name) + '</strong> <span class="muted">' + Core.keyRoles(k).map(roleLabel).map(esc).join('、') + '｜' + esc(Core.maskKey(k.key)) +
+        var kpr = Core.providerById(k.provider);
+        return '<div class="card"><strong>' + esc(k.name) + '</strong>' + localBadgeHtml(kpr) + ' <span class="muted">' + Core.keyRoles(k).map(roleLabel).map(esc).join('、') + '｜' + esc(k.key ? Core.maskKey(k.key) : t('agent.localNoKey')) +
           '｜' + (k.remember ? '🔒' : '⏳') + '</span>' +
           '<div class="btnrow"><button type="button" class="btn" data-test-key="' + i + '">' + esc(t('keys.test')) + '</button>' +
           '<button type="button" class="btn danger" data-del-key="' + i + '">' + esc(t('common.delete')) + '</button></div>' +
@@ -1723,11 +1750,13 @@
     $$('[data-test-key]').forEach(function (b) { b.addEventListener('click', function () {
       var k = keys[Number(b.dataset.testKey)];
       var msg = document.querySelector('[data-key-msg="' + b.dataset.testKey + '"]');
-      if (!confirm(t('keys.costWarn'))) return;
+      var isLocalK = Core.isLocalProvider(Core.providerById(k.provider)) || Core.isLocalUrl(k.baseUrl);
+      if (!isLocalK && !confirm(t('keys.costWarn'))) return;
       msg.textContent = t('agent.testing');
       testKeyConnection(k).then(function (res) {
         if (res.ok === null) msg.textContent = t('agent.testNoPath');
         else if (res.ok) msg.textContent = t('agent.testOk');
+        else if (isLocalK) msg.textContent = t('agent.localTestFail');
         else if (Core.classifyApiError(res.status, '').kind === 'quota') msg.textContent = t('error.quotaGentle');
         else msg.textContent = t('agent.testFail') + (res.status ? ' (HTTP ' + res.status + ')' : '');
       });

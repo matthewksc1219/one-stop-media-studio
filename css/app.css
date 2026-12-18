@@ -162,5 +162,6 @@ img,video,canvas,pre,table{max-width:100%}
 }
 .badge{display:inline-block;padding:.15rem .6rem;border-radius:999px;font-size:.85em;font-weight:600;vertical-align:middle;margin-left:.4rem}
 .badge.free{background:#e2f4e5;color:#14532d;border:1px solid #86c79a}
+.badge.local{background:#e6f0ff;color:#14346b;border:1px solid #8fb3e8}
 .badge.paid{background:#fdf3e0;color:#7c4a03;border:1px solid #e3c07a}
 body.contrast .badge{background:#fff;color:#000;border-color:#000}

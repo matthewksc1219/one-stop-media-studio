@@ -37,7 +37,7 @@ Whenever a later step is missing data, the same guided cards ask for it instead 
 - **Trilingual UI**: Traditional Chinese (default, Hong Kong wording), Simplified Chinese, English — instant switch, remembered.
 - **Platform Resource Centre**: references existing products and GitHub open-source projects, recommends a platform per shot with reasons, licences and hardware labelled honestly.
 
-## Guided AI agent sign-up & key entry (v1.2.1, free first)
+## Guided AI agent sign-up & key entry (v1.3.0, free first + local privacy first)
 
 Not sure which AI provider to apply for, how to sign up, or where to paste the key? The AI Key Centre and step 6 of first-run setup include "Find the right AI agent for you":
 
@@ -59,6 +59,18 @@ Child mode hides the whole sign-up guide and external links; teens are reminded 
 - **Upload / sharing guide** (Export step): recommends YouTube / Instagram / Xiaohongshu / WhatsApp / private cloud by purpose and aspect, with checklists and one-tap title/description/tags. Family videos default to private. We never collect passwords or upload your work.
 - **Storage upgrade**: images/audio move to IndexedDB with automatic migration, avoiding quota blow-ups.
 - **Trilingual completion**: UI copy fully in the string table (524 entries).
+
+## Local agents (v1.3.0, privacy first)
+
+Don't want scripts, images or recordings sent to the cloud? The studio now includes mainstream local agents, all running on your own computer with a "🔒 Fully on-device, no upload" badge:
+
+- **Local text**: Ollama (localhost:11434), LM Studio (1234), Jan (1337), GPT4All (4891), llama.cpp server (8080), LocalAI, KoboldCpp (5001), text-generation-webui (5000) — mostly OpenAI-compatible APIs.
+- **Local images**: ComfyUI (8188), AUTOMATIC1111 / Forge (7860).
+- **Local transcription**: Whisper route — subtitles without uploading recordings.
+- **No key, no card, completely free**: pick a local agent and the localhost address plus a suggested model are filled in (editable). Keep the program running and test the connection; failures explain what to check (program running, local server started, CORS/firewall). Phones usually cannot run local models, but can connect to a computer on the same Wi-Fi via its internal IP.
+- **Guided install**: local agents rank first when privacy matters, no card is wanted, or the budget is free. The checklist walks through downloading the official program → installing → downloading a model (start small, a few GB) → starting the local server → testing. Cards state rough hardware tiers, model-size concepts and trade-offs (needs a capable computer; quality depends on the model) — no made-up precise numbers; confirm on official sites.
+- **Privacy-first combo**: a new suggested combo led by local agents (Ollama text + ComfyUI images + free cloud video fill-in + local voice). The strengths table gains a Local/Cloud column with local first; per-task routing can pick local agents, with privacy tips for family/children/unreleased content.
+- **Safety**: keep local services for your own computer/home network only — never expose them to the internet or open ports to outsiders. Child mode hides local install guides and external links.
 
 ## AI key safety
 

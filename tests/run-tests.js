@@ -138,7 +138,7 @@ test('recommend: free + HK + script beginner, never Gemini', () => {
   const recs = Core.recommendAgents({ purpose: 'script', budget: 'free', region: 'hk', tech: 'beginner', privacy: 'normal' });
   assert.ok(recs.length >= 1 && recs.length <= 3);
   assert.ok(!recs.some(r => r.providerId === 'gemini'), 'Gemini must not be recommended to HK users');
-  assert.ok(['groq', 'openrouter', 'local'].includes(recs[0].providerId), recs[0].providerId);
+  assert.ok(Core.isLocalProvider(Core.providerById(recs[0].providerId)), 'free budget puts local agent first: ' + recs[0].providerId);
   assert.ok(recs.every(r => r.reasons.length));
 });
 test('recommend: no-card excludes card-required providers', () => {
@@ -190,7 +190,9 @@ test('provider links are official domains only', () => {
   const allowed = ['platform.openai.com', 'openrouter.ai', 'console.groq.com', 'platform.deepseek.com',
     'dashscope.console.aliyun.com', 'cloud.siliconflow.cn', 'platform.moonshot.cn', 'open.bigmodel.cn',
     'replicate.com', 'fal.ai', 'elevenlabs.io', 'klingai.com', 'runwayml.com', 'dev.runwayml.com',
-    'aistudio.google.com'];
+    'aistudio.google.com',
+    // local agents: official sites only
+    'ollama.com', 'lmstudio.ai', 'jan.ai', 'gpt4all.io', 'github.com', 'localai.io'];
   Core.PROVIDERS.forEach(pr => {
     [pr.signupUrl, pr.keysUrl].forEach(u => {
       if (!u) return;
@@ -198,17 +200,17 @@ test('provider links are official domains only', () => {
       assert.ok(allowed.includes(host), pr.id + ' -> ' + host);
       assert.ok(u.startsWith('https://'), u);
     });
-    if (pr.baseUrl) assert.ok(pr.baseUrl.startsWith('https://'), pr.id);
+    if (pr.baseUrl) assert.ok(pr.baseUrl.startsWith('https://') || Core.isLocalUrl(pr.baseUrl), pr.id + ' ' + pr.baseUrl);
   });
   assert.strictEqual(Core.providerById('gemini').hkUnsupported, true);
 });
-test('version is 1.2.1', () => assert.strictEqual(Core.VERSION, '1.2.1'));
+test('version is 1.3.0', () => assert.strictEqual(Core.VERSION, '1.3.0'));
 test('recommended combos 1/3/5 with strengths split', () => {
   const combos = Core.recommendCombos({ region: 'hk', budget: 'low', tech: 'beginner' });
-  assert.deepStrictEqual(combos.map(c => c.tier), ['free', 'balanced', 'pro']);
+  assert.deepStrictEqual(combos.map(c => c.tier), ['free', 'privacy', 'balanced', 'pro']);
   assert.strictEqual(combos[0].count, 1);
-  assert.strictEqual(combos[1].count, 3);
-  assert.strictEqual(combos[2].count, 5);
+  assert.strictEqual(combos[2].count, 3);
+  assert.strictEqual(combos[3].count, 5);
   combos.forEach(c => {
     assert.strictEqual(c.coveredRoles.length, 7, c.tier);
     assert.ok(!c.slots.some(s => s.providerId === 'gemini'), 'no Gemini for HK');
@@ -238,6 +240,9 @@ test('combos default to free, paid slots flagged optional', () => {
   assert.strictEqual(combos[0].tier, 'free');
   assert.strictEqual(combos[0].recommendedDefault, true);
   assert.ok(combos.slice(1).every(c => !c.recommendedDefault));
+  const privacyCombo = combos.find(c => c.tier === 'privacy');
+  assert.ok(privacyCombo.slots.some(s => Core.isLocalProvider(Core.providerById(s.providerId))), 'privacy combo is local-led');
+  assert.ok(privacyCombo.slots.every(s => !s.paidOptional), 'privacy combo has no paid slot');
   assert.ok(combos[0].slots.every(s => !s.paidOptional), 'free combo has no paid slot');
   combos.forEach(c => c.slots.forEach(s => {
     const pr = Core.providerById(s.providerId);
@@ -386,6 +391,80 @@ test('v1.2 UI wired: slots, combos, routing, upload, IndexedDB', () => {
   ['slotsHtml', 'combosHtml', 'advantageTableHtml', 'routingHtml', 'uploadGuideHtml',
    'indexedDB', 'migrateMedia', 'splitProjectMedia', 'data-gf-role', 'addSlot'].forEach(fn =>
     assert.ok(app.includes(fn), fn));
+});
+
+console.log('Local agents (v1.3.0)');
+test('local agent catalogue complete with privacy metadata', () => {
+  const ids = Core.localProviders().map(p => p.id);
+  ['ollama', 'lmstudio', 'jan', 'gpt4all', 'llamacpp', 'localai', 'koboldcpp',
+   'oobabooga', 'comfyui', 'a1111', 'whisper'].forEach(id =>
+    assert.ok(ids.includes(id), id));
+  Core.localProviders().forEach(pr => {
+    assert.strictEqual(pr.noKey, true, pr.id);
+    assert.strictEqual(pr.card, 'no', pr.id);
+    assert.strictEqual(pr.pricing, 'free', pr.id);
+    assert.ok(Core.isLocalUrl(pr.baseUrl), pr.id + ' ' + pr.baseUrl);
+    assert.ok(['light', 'medium', 'heavy'].includes(pr.hardware), pr.id);
+    assert.ok(['small', 'medium', 'large'].includes(pr.modelSize), pr.id);
+    assert.ok(pr.roles.length && pr.purposes.length, pr.id);
+    ['zh-Hant', 'zh-Hans', 'en'].forEach(lang =>
+      assert.ok(I18n.STRINGS['strength.' + pr.id][lang] && I18n.STRINGS['bestfor.' + pr.id][lang], pr.id + lang));
+  });
+  assert.ok(Core.providerById('comfyui').purposes.includes('image'));
+  assert.ok(Core.providerById('whisper').purposes.includes('voice'));
+});
+test('privacy / no-card / free budget puts local agents first', () => {
+  const priv = Core.recommendAgents({ purpose: 'script', budget: 'low', region: 'hk', tech: 'beginner', privacy: 'local' });
+  assert.ok(priv[0].providerId === 'local' || priv[0].local, priv[0].providerId);
+  assert.ok(priv.slice(0, 2).every(r => r.providerId === 'local' || r.local), JSON.stringify(priv.map(r => r.providerId)));
+  const free = Core.recommendAgents({ purpose: 'script', budget: 'free', region: 'hk', tech: 'beginner', privacy: 'normal' });
+  assert.strictEqual(free[0].local, true, free[0].providerId);
+  const nocard = Core.recommendAgents({ purpose: 'image', budget: 'low', region: 'nocard', tech: 'some', privacy: 'normal' });
+  assert.strictEqual(nocard[0].local, true, nocard[0].providerId);
+  // variety kept: a cloud option still visible in top 3
+  assert.ok(free.some(r => !r.local && r.providerId !== 'local'), 'cloud option visible');
+});
+test('local agent needs no key; local URLs accepted, remote http rejected', () => {
+  assert.strictEqual(Core.validateKeyEntry(
+    { name: 'Ollama', provider: 'ollama', key: '', baseUrl: 'http://localhost:11434/v1' }, []).length, 0);
+  assert.strictEqual(Core.validateKeyEntry(
+    { name: 'LAN', provider: 'custom', key: '', baseUrl: 'http://192.168.1.20:1234/v1' }, []).length, 0);
+  assert.ok(Core.validateKeyEntry(
+    { name: 'x', provider: 'openai', key: '', baseUrl: 'https://api.openai.com/v1' }, []).length);
+  assert.ok(Core.validateKeyEntry(
+    { name: 'x', provider: 'custom', key: '123456789', baseUrl: 'http://example.com/v1' }, []).length);
+  assert.ok(Core.isLocalUrl('http://127.0.0.1:8188'));
+  assert.ok(!Core.isLocalUrl('http://8.8.8.8:11434'));
+});
+test('local install checklist steps + safety', () => {
+  const steps = Core.signupSteps('ollama');
+  ['installDownload', 'installRun', 'installModel', 'installServe', 'installSafety', 'installTest', 'installConnect']
+    .forEach(st => assert.ok(steps.includes(st), st));
+  steps.forEach(st => ['zh-Hant', 'zh-Hans', 'en'].forEach(lang =>
+    assert.ok(I18n.STRINGS['agent.step.' + st][lang], st + lang)));
+  assert.ok(I18n.STRINGS['agent.localSafety']['zh-Hant'].includes('唔好暴露'));
+});
+test('advantage table local first; routing can pick local, privacy prefers local', () => {
+  const sorted = Core.sortedProvidersFreeFirst();
+  const firstCloud = sorted.findIndex(pr => pr.id !== 'local' && !pr.local);
+  assert.ok(sorted.slice(0, firstCloud).every(pr => pr.id === 'local' || pr.local));
+  assert.ok(firstCloud >= 12, 'all local options before cloud: ' + firstCloud);
+  const keys = [
+    { name: 'Cloud', roles: ['編劇'], provider: 'groq' },
+    { name: 'Ollama', roles: ['編劇'], provider: 'ollama' }
+  ];
+  const r = Core.routeTask('script', keys, { privacySensitive: true });
+  assert.strictEqual(r.providerId, 'ollama');
+  assert.strictEqual(r.why, 'localPrivacy');
+  assert.strictEqual(r.local, true);
+});
+test('local UI wired: badge, install guide, no-key form, local/cloud column', () => {
+  const app = fs.readFileSync(path.join(root, 'js/app.js'), 'utf8');
+  ['localBadgeHtml', 'localInfoHtml', 'agent.localBadge', 'agent.installTitle',
+   'agent.localTestFail', 'agent.colLocalCloud', 'agent.routingPrivacyNote',
+   'isLocalProvider', 'isLocalUrl'].forEach(fn => assert.ok(app.includes(fn), fn));
+  const css = fs.readFileSync(path.join(root, 'css/app.css'), 'utf8');
+  assert.ok(css.includes('.badge.local'));
 });
 
 console.log('Secret scan');

@@ -1,7 +1,7 @@
 /* One-Stop Media Studio — core logic (no DOM, testable in Node & browser) */
 (function (global) {
   'use strict';
-  var VERSION = '1.2.1';
+  var VERSION = '1.3.0';
   /* Agent slots: 5 by default (plenty with multi-role agents); users who need
      more can add slots up to 10, because different platforms have different
      strengths. Existing users with >5 keys keep them all. */
@@ -61,6 +61,66 @@
     { id: 'local', label: '本機引擎（唔使 Key）', strength: '完全免費、私隱最好、即時出圖出片，唔使申請', bestFor: '小白、長者、小朋友、快速試作、私隱優先', baseUrl: '', chatModel: '', imageModel: '',
       roles: ['創意教練', '編劇', '分鏡', '畫面生成', '影片', '旁白', '審核'], purposes: ['script', 'image', 'video', 'voice', 'review', 'all'],
       budget: ['free'], region: 'hk', card: 'no', difficulty: 1, pricing: 'free', signupUrl: '', keysUrl: '', testPath: '' },
+    /* Local agents (v1.3.0): run on the user's own computer — data never
+       leaves the device, no key, no card, free. Trade-off: needs a computer
+       with enough RAM/VRAM, quality depends on the downloaded model, and
+       phones usually cannot run them. Ports/models are common defaults;
+       always confirm on the official site. */
+    { id: 'ollama', label: 'Ollama', strength: '本地運行最易上手，一句指令下載模型，完全本機唔上傳', bestFor: '私隱優先嘅編劇、創意教練、審核', baseUrl: 'http://localhost:11434/v1', chatModel: 'qwen2.5:7b', imageModel: '',
+      roles: ['創意教練', '編劇', '分鏡', '審核', '通用'], purposes: ['script', 'review', 'all'],
+      budget: ['free'], region: 'local', card: 'no', difficulty: 1, pricing: 'free',
+      local: true, noKey: true, kind: 'local-agent', hardware: 'medium', modelSize: 'small',
+      signupUrl: 'https://ollama.com', keysUrl: '', testPath: '/models' },
+    { id: 'lmstudio', label: 'LM Studio', strength: '圖形介面揀模型同開本地服務，新手友善，完全本機唔上傳', bestFor: '唔想打指令嘅本地編劇同審核', baseUrl: 'http://localhost:1234/v1', chatModel: 'qwen2.5-7b-instruct', imageModel: '',
+      roles: ['創意教練', '編劇', '分鏡', '審核', '通用'], purposes: ['script', 'review', 'all'],
+      budget: ['free'], region: 'local', card: 'no', difficulty: 1, pricing: 'free',
+      local: true, noKey: true, kind: 'local-agent', hardware: 'medium', modelSize: 'small',
+      signupUrl: 'https://lmstudio.ai', keysUrl: '', testPath: '/models' },
+    { id: 'jan', label: 'Jan', strength: '開源桌面 App，介面簡單，模型同對話全部留喺自己部機', bestFor: '私隱優先、新手本地文字任務', baseUrl: 'http://localhost:1337/v1', chatModel: 'qwen2.5-7b-instruct', imageModel: '',
+      roles: ['創意教練', '編劇', '分鏡', '審核', '通用'], purposes: ['script', 'review', 'all'],
+      budget: ['free'], region: 'local', card: 'no', difficulty: 1, pricing: 'free',
+      local: true, noKey: true, kind: 'local-agent', hardware: 'medium', modelSize: 'small',
+      signupUrl: 'https://jan.ai', keysUrl: '', testPath: '/models' },
+    { id: 'gpt4all', label: 'GPT4All', strength: '專為普通電腦設計，細模型都行到，完全離線', bestFor: '硬件一般嘅電腦做本地編劇起步', baseUrl: 'http://localhost:4891/v1', chatModel: 'Meta-Llama-3.1-8B-Instruct-128k-Q4_0', imageModel: '',
+      roles: ['創意教練', '編劇', '審核', '通用'], purposes: ['script', 'review', 'all'],
+      budget: ['free'], region: 'local', card: 'no', difficulty: 1, pricing: 'free',
+      local: true, noKey: true, kind: 'local-agent', hardware: 'light', modelSize: 'small',
+      signupUrl: 'https://gpt4all.io', keysUrl: '', testPath: '/models' },
+    { id: 'llamacpp', label: 'llama.cpp server', strength: '輕量高效，進階用家可精細調校，完全本機運行', bestFor: '識少少技術、想慳資源嘅本地推理', baseUrl: 'http://localhost:8080/v1', chatModel: 'local-model', imageModel: '',
+      roles: ['創意教練', '編劇', '分鏡', '審核', '通用'], purposes: ['script', 'review', 'all'],
+      budget: ['free'], region: 'local', card: 'no', difficulty: 3, pricing: 'free',
+      local: true, noKey: true, kind: 'local-agent', hardware: 'medium', modelSize: 'small',
+      signupUrl: 'https://github.com/ggml-org/llama.cpp', keysUrl: '', testPath: '/models' },
+    { id: 'localai', label: 'LocalAI', strength: '本地一站式：文字、生圖、語音多種模型自己部機行', bestFor: '想一個本地服務包辦文字同生圖', baseUrl: 'http://localhost:8080/v1', chatModel: 'llama-3.1-8b-instruct', imageModel: 'stablediffusion', 
+      roles: ['創意教練', '編劇', '分鏡', '畫面生成', '審核', '通用'], purposes: ['script', 'image', 'review', 'all'],
+      budget: ['free'], region: 'local', card: 'no', difficulty: 3, pricing: 'free',
+      local: true, noKey: true, kind: 'local-agent', hardware: 'heavy', modelSize: 'medium',
+      signupUrl: 'https://localai.io', keysUrl: '', testPath: '/models' },
+    { id: 'koboldcpp', label: 'KoboldCpp', strength: '單一程式本地運行，寫故事同角色扮演社群常用', bestFor: '本地創意寫作同劇本草稿', baseUrl: 'http://localhost:5001/v1', chatModel: 'koboldcpp', imageModel: '',
+      roles: ['創意教練', '編劇', '審核', '通用'], purposes: ['script', 'review', 'all'],
+      budget: ['free'], region: 'local', card: 'no', difficulty: 2, pricing: 'free',
+      local: true, noKey: true, kind: 'local-agent', hardware: 'medium', modelSize: 'small',
+      signupUrl: 'https://github.com/LostRuins/koboldcpp', keysUrl: '', testPath: '/models' },
+    { id: 'oobabooga', label: 'text-generation-webui', strength: '功能最齊嘅本地文字介面，模型同參數選擇多', bestFor: '進階用家本地試唔同文字模型', baseUrl: 'http://localhost:5000/v1', chatModel: 'local-model', imageModel: '',
+      roles: ['創意教練', '編劇', '分鏡', '審核', '通用'], purposes: ['script', 'review', 'all'],
+      budget: ['free'], region: 'local', card: 'no', difficulty: 3, pricing: 'free',
+      local: true, noKey: true, kind: 'local-agent', hardware: 'medium', modelSize: 'small',
+      signupUrl: 'https://github.com/oobabooga/text-generation-webui', keysUrl: '', testPath: '/models' },
+    { id: 'comfyui', label: 'ComfyUI（本地生圖）', strength: '本地生圖質素同控制最強，節點工作流，圖片唔出自己部機', bestFor: '私隱優先高質生圖、角色一致工作流', baseUrl: 'http://localhost:8188', chatModel: '', imageModel: 'flux1-schnell',
+      roles: ['畫面生成', '影片'], purposes: ['image', 'video'],
+      budget: ['free'], region: 'local', card: 'no', difficulty: 3, pricing: 'free',
+      local: true, noKey: true, kind: 'local-image', hardware: 'heavy', modelSize: 'large',
+      signupUrl: 'https://github.com/comfyanonymous/ComfyUI', keysUrl: '', testPath: '/system_stats' },
+    { id: 'a1111', label: 'AUTOMATIC1111 / Forge（本地生圖）', strength: '經典本地生圖介面，模型同插件生態大，完全本機', bestFor: '本地生圖、想用現成模型同 LoRA', baseUrl: 'http://localhost:7860', chatModel: '', imageModel: 'stable-diffusion',
+      roles: ['畫面生成'], purposes: ['image'],
+      budget: ['free'], region: 'local', card: 'no', difficulty: 2, pricing: 'free',
+      local: true, noKey: true, kind: 'local-image', hardware: 'heavy', modelSize: 'large',
+      signupUrl: 'https://github.com/AUTOMATIC1111/stable-diffusion-webui', keysUrl: '', testPath: '/sdapi/v1/sd-models' },
+    { id: 'whisper', label: 'Whisper（本地轉寫）', strength: '語音轉文字本地運行，錄音唔使上傳，字幕對齊好幫手', bestFor: '本地旁白轉寫、字幕製作、私隱錄音', baseUrl: 'http://localhost:8000/v1', chatModel: 'whisper-small', imageModel: '',
+      roles: ['旁白'], purposes: ['voice'],
+      budget: ['free'], region: 'local', card: 'no', difficulty: 2, pricing: 'free',
+      local: true, noKey: true, kind: 'local-voice', hardware: 'light', modelSize: 'small',
+      signupUrl: 'https://github.com/openai/whisper', keysUrl: '', testPath: '/models' },
     { id: 'groq', label: 'Groq', strength: '速度快、有免費額度，寫劇本諗橋段反應快', bestFor: '編劇、創意教練、審核（要快）', baseUrl: 'https://api.groq.com/openai/v1', chatModel: 'llama-3.3-70b-versatile', imageModel: '',
       roles: ['創意教練', '編劇', '分鏡', '審核'], purposes: ['script', 'review'],
       budget: ['free', 'low'], region: 'hk', card: 'no', difficulty: 1, pricing: 'free-tier',
@@ -122,6 +182,14 @@
       signupUrl: '', keysUrl: '', testPath: '/models' }
   ];
   function providerById(id) { return PROVIDERS.filter(function (x) { return x.id === id; })[0] || null; }
+  /* Local agent = runs on the user's own computer (Ollama, LM Studio, …):
+     data never leaves the device, no key, no card. The built-in local
+     engine is separate (id 'local') and needs no install at all. */
+  function isLocalProvider(pr) { return !!pr && pr.local === true; }
+  function localProviders() { return PROVIDERS.filter(isLocalProvider); }
+  function isLocalUrl(url) {
+    return /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(:\d+)?(\/|$)/.test(String(url || ''));
+  }
   /* Free-first policy (Kenny): free-tier / no-card providers are always
      recommended before paid ones. Paid providers are optional extras and
      never take the first recommendation slot unless the user explicitly
@@ -130,14 +198,18 @@
   function isPaidOptional(pr) { return !!pr && (pr.pricing === 'usage' || pr.pricing === 'subscription'); }
   function freeRank(pr) {
     if (!pr) return 9;
-    if (pr.pricing === 'free-tier' && pr.card === 'no') return 0;
+    if (pr.id === 'local' || pr.local || (pr.pricing === 'free-tier' && pr.card === 'no')) return 0;
     if (pr.pricing === 'free') return 1;
     if (pr.pricing === 'free-tier') return 2;
     if (pr.card !== 'yes') return 3;
     return 4;
   }
+  /* Advantage table order: local options first (privacy), then free-first. */
   function sortedProvidersFreeFirst() {
     return PROVIDERS.slice().sort(function (x, y) {
+      var lx = (x.id === 'local' || x.local) ? 0 : 1, ly = (y.id === 'local' || y.local) ? 0 : 1;
+      if (lx !== ly) return lx - ly;
+      if (lx === 0 && (x.id === 'local') !== (y.id === 'local')) return x.id === 'local' ? -1 : 1;
       return freeRank(x) - freeRank(y) || x.difficulty - y.difficulty;
     });
   }
@@ -193,21 +265,47 @@
       if (tech === 'pro' && pr.difficulty === 3) { score += 8; reasons.push('pro'); }
       if (privacy === 'local' && pr.id === 'local') { score += 60; reasons.push('privacy'); }
       if (pr.id === 'local' && privacy !== 'local') score -= 25;
+      /* Local agents first when privacy matters, no card wanted, or the
+         budget is free: data stays on the user's computer, no key, no card.
+         Trade-off (own hardware, model quality) is shown on the card. */
+      if (pr.local) {
+        reasons.push('privacy');
+        if (privacy === 'local') score += 55;
+        else if (budget === 'free' || region === 'nocard') score += 35;
+        else score += 5;
+        if (region === 'hk' || region === 'nocard') reasons.push('nocard');
+      }
       if (budget !== 'pro') {
         if (isFreeStart(pr)) { score += 30; if (reasons.indexOf('free') < 0) reasons.push('free'); }
         if (pr.card === 'no') score += 10;
         if (isPaidOptional(pr)) score -= 40;
       } else if (isPaidOptional(pr)) reasons.push('proPaid');
       if (score > 0) scored.push({ providerId: pr.id, score: score, reasons: reasons,
-        freeStart: isFreeStart(pr), paidOptional: isPaidOptional(pr), freeRank: freeRank(pr) });
+        freeStart: isFreeStart(pr), paidOptional: isPaidOptional(pr), freeRank: freeRank(pr),
+        local: !!pr.local });
     });
     scored.sort(function (x, y) {
-      if (privacy === 'local' && (x.providerId === 'local') !== (y.providerId === 'local'))
-        return x.providerId === 'local' ? -1 : 1;
+      if (privacy === 'local') {
+        var ex = x.providerId === 'local', ey = y.providerId === 'local';
+        if (ex !== ey) return ex ? -1 : 1;
+        if (!!x.local !== !!y.local) return x.local ? -1 : 1;
+        return y.score - x.score;
+      }
       if (budget !== 'pro' && x.freeRank !== y.freeRank) return x.freeRank - y.freeRank;
       return y.score - x.score;
     });
-    var top = scored.slice(0, 3);
+    /* Keep some variety: at most two local agents in the top 3, so a free
+       cloud option is still visible for comparison. */
+    var top = [], localCount = 0;
+    scored.forEach(function (r) {
+      if (top.length >= 3) return;
+      if (r.local && localCount >= 2) return;
+      if (r.local) localCount++;
+      top.push(r);
+    });
+    if (top.length < 3) scored.forEach(function (r) {
+      if (top.length < 3 && top.indexOf(r) < 0) top.push(r);
+    });
     if (!top.length) top = [{ providerId: 'local', score: 1, reasons: ['privacy', 'free'], freeStart: true, paidOptional: false, freeRank: 1 }];
     return top;
   }
@@ -295,6 +393,12 @@
         { purpose: 'all', budget: 'free', roles: ['創意教練', '編劇', '分鏡', '審核'], why: 'freeText' },
         { providerId: 'local', roles: ['畫面生成', '影片', '旁白'], why: 'localMedia' }
       ]),
+      combo('privacy', [
+        { providerId: 'ollama', roles: ['創意教練', '編劇', '分鏡', '審核'], why: 'localPrivate' },
+        { providerId: 'comfyui', roles: ['畫面生成'], why: 'localImage' },
+        { providerId: 'siliconflow', budget: 'free', roles: ['影片'], why: 'freeCloudMedia' },
+        { providerId: 'local', roles: ['旁白'], why: 'localMedia' }
+      ]),
       combo('balanced', [
         { purpose: 'script', roles: ['創意教練', '編劇', '分鏡', '審核'], why: 'scriptStrength' },
         { purpose: 'image', roles: ['畫面生成'], why: 'imageStrength' },
@@ -313,25 +417,33 @@
      Prefers a direct-role agent from a provider strong at that task. */
   var TASK_ROLE = { script: '編劇', coach: '創意教練', storyboard: '分鏡', image: '畫面生成',
                     video: '影片', voice: '旁白', review: '審核' };
-  function routeTask(task, keys) {
+  function routeTask(task, keys, opts) {
     var role = TASK_ROLE[task] || '通用';
     var list = (keys || []).filter(function (k) { return k.enabled !== false; });
     var direct = list.filter(function (k) { return keyRoles(k).indexOf(role) >= 0; });
     var general = list.filter(function (k) { return keyRoles(k).indexOf('通用') >= 0; });
     var pool = direct.length ? direct : general;
     if (!pool.length) return { task: task, role: role, providerId: 'local', keyName: '', why: 'localFallback' };
+    var privacySensitive = !!(opts && opts.privacySensitive);
     pool.sort(function (x, y) {
       var px = providerById(x.provider), py = providerById(y.provider);
+      if (privacySensitive && isLocalProvider(px) !== isLocalProvider(py))
+        return isLocalProvider(px) ? -1 : 1;
       var sx = px && px.purposes.indexOf(task === 'coach' || task === 'storyboard' ? 'script' : task) >= 0 ? 1 : 0;
       var sy = py && py.purposes.indexOf(task === 'coach' || task === 'storyboard' ? 'script' : task) >= 0 ? 1 : 0;
       return sy - sx;
     });
     var chosen = pool[0];
+    var chosenPr = providerById(chosen.provider);
     return { task: task, role: role, providerId: chosen.provider || 'custom', keyName: chosen.name,
-             why: direct.length ? 'directRole' : 'viaGeneral' };
+             local: isLocalProvider(chosenPr),
+             why: privacySensitive && isLocalProvider(chosenPr) ? 'localPrivacy'
+               : direct.length ? 'directRole' : 'viaGeneral' };
   }
   function signupSteps(providerId) {
     var pr = providerById(providerId);
+    if (pr && pr.local) return ['installDownload', 'installRun', 'installModel',
+      'installServe', 'installSafety', 'installTest', 'installConnect'];
     var steps = ['openSite', 'register', 'checkFreeQuota', 'openKeys', 'createKey', 'copyKey', 'pasteBack'];
     if (pr && pr.keyPair) steps.splice(5, 0, 'keyPair');
     if (pr && pr.card === 'yes') steps.splice(3, 0, 'payment');
@@ -620,12 +732,15 @@
 
   function validateKeyEntry(entry, existing, slots) {
     var errors = [];
+    var pr = providerById(entry.provider);
+    var noKey = !!(pr && pr.noKey) || isLocalUrl(entry.baseUrl);
     if (!entry.name) errors.push('請填名稱');
-    if (!entry.key || entry.key.length < 8) errors.push('Key 太短，請檢查');
+    if (!noKey && (!entry.key || entry.key.length < 8)) errors.push('Key 太短，請檢查');
     var info = keySlotInfo(existing || [], slots);
     if (existing && existing.length >= MAX_KEYS && !entry.id) errors.push('最多 ' + MAX_KEYS + ' 個 Agent');
     else if (existing && existing.length >= info.slots && !entry.id) errors.push('slots-full');
-    if (entry.baseUrl && !/^https:\/\//.test(entry.baseUrl)) errors.push('Base URL 要用 https:// 開頭');
+    if (entry.baseUrl && !/^https:\/\//.test(entry.baseUrl) && !isLocalUrl(entry.baseUrl))
+      errors.push('Base URL 要用 https:// 開頭（本地 Agent 可用 http://localhost）');
     return errors;
   }
   function maskKey(key) { if (!key) return ''; return key.length <= 8 ? '••••' : key.slice(0, 3) + '••••' + key.slice(-4); }
@@ -786,7 +901,8 @@
     exportProjectJSON: exportProjectJSON, comfyPack: comfyPack, moneyPrinterConfig: moneyPrinterConfig,
     remotionProps: remotionProps, ffmpegCommands: ffmpegCommands, recommendPlatforms: recommendPlatforms,
     validateKeyEntry: validateKeyEntry, maskKey: maskKey, estimateCost: estimateCost,
-    providerById: providerById, AGENT_QUESTIONS: AGENT_QUESTIONS, PURPOSE_ROLE: PURPOSE_ROLE,
+    providerById: providerById, isLocalProvider: isLocalProvider, localProviders: localProviders, isLocalUrl: isLocalUrl,
+    AGENT_QUESTIONS: AGENT_QUESTIONS, PURPOSE_ROLE: PURPOSE_ROLE,
     recommendAgents: recommendAgents, detectProvider: detectProvider,
     isFreeStart: isFreeStart, isPaidOptional: isPaidOptional, freeRank: freeRank,
     sortedProvidersFreeFirst: sortedProvidersFreeFirst, classifyApiError: classifyApiError,
