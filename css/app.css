@@ -160,3 +160,7 @@ img,video,canvas,pre,table{max-width:100%}
   main{max-width:920px;padding:1.6rem 1.4rem 4rem}
   .grid.cols3{grid-template-columns:1fr 1fr}
 }
+.badge{display:inline-block;padding:.15rem .6rem;border-radius:999px;font-size:.85em;font-weight:600;vertical-align:middle;margin-left:.4rem}
+.badge.free{background:#e2f4e5;color:#14532d;border:1px solid #86c79a}
+.badge.paid{background:#fdf3e0;color:#7c4a03;border:1px solid #e3c07a}
+body.contrast .badge{background:#fff;color:#000;border-color:#000}

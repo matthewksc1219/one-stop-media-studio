@@ -133,6 +133,16 @@
     var errors = Core.validateKeyEntry(entry, keys, settings.keySlots);
     return errors.map(function (e) { return e === 'slots-full' ? t('keys.slotsFull') : e; });
   }
+  function aiErrorHtml(err) {
+    var c = Core.classifyApiError(err && err.status, err && err.message);
+    return '<div class="notice">' + esc(t(c.messageKey)) + '</div>';
+  }
+  function httpError(r) {
+    return r.text().catch(function () { return ''; }).then(function (txt) {
+      var e = new Error('HTTP ' + r.status + ' ' + String(txt).slice(0, 200));
+      e.status = r.status; throw e;
+    });
+  }
   function aiChat(role, prompt) {
     var k = keyForRole(role, role === '編劇' ? 'script' : null);
     if (!k) return Promise.reject(new Error('no-key'));
@@ -141,7 +151,7 @@
       headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + k.key },
       body: JSON.stringify({ model: k.chatModel || k.model, messages: [{ role: 'user', content: prompt }], temperature: 0.7 })
     }).then(function (r) {
-      if (!r.ok) throw new Error('HTTP ' + r.status);
+      if (!r.ok) return httpError(r);
       return r.json();
     }).then(function (j) { return j.choices[0].message.content; });
   }
@@ -154,7 +164,7 @@
       headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + k.key },
       body: JSON.stringify({ model: k.imageModel || k.model, prompt: prompt, size: size, n: 1 })
     }).then(function (r) {
-      if (!r.ok) throw new Error('HTTP ' + r.status);
+      if (!r.ok) return httpError(r);
       return r.json();
     }).then(function (j) {
       var d = j.data && j.data[0];
@@ -866,7 +876,7 @@
         .then(function (txt) {
           $('#aiScriptOut').innerHTML = t('ui.aiSuggestion') + esc(txt) + '</pre></div>';
         })
-        .catch(function () { $('#aiScriptOut').innerHTML = '<div class="notice warnbox">' + esc(t('error.aiFailed')) + '</div>'; });
+        .catch(function (err) { $('#aiScriptOut').innerHTML = aiErrorHtml(err); });
     });
     var addChar = $('#addChar'); if (addChar) addChar.addEventListener('click', function () {
       collectStudio(); p.characters.push({ id: Core.uid('char'), name: t('ui.newChar'), look: '', token: 'consistent character design' }); saveProjects(); render();
@@ -915,9 +925,9 @@
       var old = item.imageData;
       aiImage(item.imagePrompt, p.brief.aspect).then(function (url) {
         item.imageData = url; item.imageSource = 'ai'; saveProjects(); render(); toast(t('ui.aiImageDone'));
-      }).catch(function () {
+      }).catch(function (err) {
         item.imageData = old;
-        if (msg) msg.innerHTML = '<div class="notice warnbox">' + esc(t('error.aiFailed')) + '</div>';
+        if (msg) msg.innerHTML = aiErrorHtml(err);
       });
     }); });
     $$('[data-upload]').forEach(function (input) { input.addEventListener('change', function () {
@@ -1318,6 +1328,7 @@
       testKeyConnection(entry).then(function (res) {
         if (res.ok === null) msg.textContent = t('agent.testNoPath');
         else if (res.ok) msg.textContent = t('agent.testOk');
+        else if (Core.classifyApiError(res.status, '').kind === 'quota') msg.textContent = t('error.quotaGentle');
         else msg.textContent = t('agent.testFail') + (res.status ? ' (HTTP ' + res.status + ')' : '');
       });
     });
@@ -1372,10 +1383,11 @@
     if (guide.phase === 'results') {
       var recs = Core.recommendAgents(guide.answers);
       return head + '<div class="card"><h2>' + esc(t('agent.results')) + '</h2>' +
-        '<p class="muted">' + esc(t('agent.resultsNote')) + '</p></div>' +
+         '<p class="muted">' + esc(t('agent.resultsNote')) + '</p>' +
+        '<p class="muted">' + esc(t('agent.freeFirstNote')) + '</p></div>' +
         recs.map(function (rec) {
           var pr = Core.providerById(rec.providerId);
-          return '<div class="card agentcard"><h2>' + esc(providerLabel(pr)) + '</h2>' +
+          return '<div class="card agentcard"><h2>' + esc(providerLabel(pr)) + freeBadgeHtml(pr) + '</h2>' +
             '<p><strong>' + esc(t('agent.why')) + '：</strong>' +
             rec.reasons.map(function (r) { return esc(t('agent.reason.' + r)); }).join('；') + '</p>' +
             '<p><strong>' + esc(t('agent.strength')) + '：</strong>' + esc(strengthText(pr)) +
@@ -1515,37 +1527,45 @@
         ? '<div class="btnrow"><button type="button" class="btn" id="addSlot">' + esc(t('keys.addSlot')) + '</button></div>'
         : '<p class="muted">' + esc(t('keys.maxReached')) + '</p>') + '</div>';
   }
+  function freeBadgeHtml(pr) {
+    if (Core.isFreeStart(pr)) return ' <span class="badge free">' + esc(t('agent.freeStart')) + '</span>';
+    if (Core.isPaidOptional(pr)) return ' <span class="badge paid">' + esc(t('agent.paidOptional')) + '</span>';
+    return '';
+  }
   function combosHtml(answers) {
     var combos = Core.recommendCombos(answers || {});
     return '<div class="card"><h2>🧩 ' + esc(t('agent.comboTitle')) + '</h2>' +
       '<p class="muted">' + esc(t('agent.comboNote')) + '</p>' +
       combos.map(function (combo) {
-        return '<h3>' + esc(t('agent.combo.' + combo.tier)) + '</h3><div class="coverage">' +
+        return '<h3>' + esc(t('agent.combo.' + combo.tier)) +
+          (combo.recommendedDefault ? ' <span class="badge free">' + esc(t('agent.comboDefault')) + '</span>' : '') +
+          '</h3><div class="coverage">' +
           combo.slots.map(function (slot) {
             var pr = Core.providerById(slot.providerId);
-            return '<div class="covrow"><span class="covrole">' + esc(providerLabel(pr)) + '</span>' +
+            return '<div class="covrow"><span class="covrole">' + esc(providerLabel(pr)) + freeBadgeHtml(pr) + '</span>' +
               '<span class="covstatus">' + slot.roles.map(roleLabel).map(esc).join('、') + '<br>' +
               '<span class="muted small">' + esc(t('agent.why.' + slot.why)) + '｜' + esc(strengthText(pr)) + '</span></span>' +
               (pr.id !== 'local' && !isChild()
                 ? '<button type="button" class="btn" data-combo-apply="' + pr.id + '" data-combo-roles="' + esc(slot.roles.join(',')) + '">' + esc(t('agent.apply')) + '</button>' : '') +
               '</div>';
           }).join('') + '</div>';
-      }).join('') + '</div>';
+      }).join('') + '<p class="muted small">' + esc(t('agent.comboPaidNote')) + '</p></div>';
   }
   function advantageTableHtml() {
-    var rows = Core.PROVIDERS.map(function (pr) {
+    var rows = Core.sortedProvidersFreeFirst().map(function (pr) {
       return '<tr><td><strong>' + esc(providerLabel(pr)) + '</strong>' +
         (pr.hkUnsupported ? '<br><span class="muted small">' + esc(t('agent.hkUnsupported')) + '</span>' : '') + '</td>' +
         '<td>' + pr.roles.map(roleLabel).map(esc).join('、') + '</td>' +
         '<td>' + esc(strengthText(pr)) + '<br><span class="muted small">' + esc(t('agent.bestFor')) + '：' + esc(bestForText(pr)) + '</span></td>' +
-        '<td>' + esc(t('agent.pricing.' + pr.pricing)) + '</td>' +
+        '<td>' + esc(t('agent.freePaid.' + (pr.pricing === 'free' ? 'free' : Core.isFreeStart(pr) ? 'freeTier' : 'paid'))) +
+        '<br><span class="muted small">' + esc(t('agent.pricing.' + pr.pricing)) + '</span></td>' +
         '<td>' + esc(t('agent.region.' + pr.region)) + '</td>' +
         '<td>' + esc(t('agent.diff' + pr.difficulty)) + '</td></tr>';
     }).join('');
     return '<details class="card"><summary>📊 ' + esc(t('agent.advantageTable')) + '</summary>' +
       '<p class="muted">' + esc(t('agent.advantageNote')) + '</p>' +
       '<div class="tablewrap"><table><tr><th>' + esc(t('agent.colPlatform')) + '</th><th>' + esc(t('agent.colRoles')) +
-      '</th><th>' + esc(t('agent.colStrength')) + '</th><th>' + esc(t('agent.colPricing')) + '</th><th>' +
+      '</th><th>' + esc(t('agent.colStrength')) + '</th><th>' + esc(t('agent.colFreePaid')) + '</th><th>' +
       esc(t('agent.colRegion')) + '</th><th>' + esc(t('agent.colDifficulty')) + '</th></tr>' + rows + '</table></div></details>';
   }
   function routingHtml() {
@@ -1708,6 +1728,7 @@
       testKeyConnection(k).then(function (res) {
         if (res.ok === null) msg.textContent = t('agent.testNoPath');
         else if (res.ok) msg.textContent = t('agent.testOk');
+        else if (Core.classifyApiError(res.status, '').kind === 'quota') msg.textContent = t('error.quotaGentle');
         else msg.textContent = t('agent.testFail') + (res.status ? ' (HTTP ' + res.status + ')' : '');
       });
     }); });

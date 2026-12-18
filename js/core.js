@@ -1,7 +1,7 @@
 /* One-Stop Media Studio — core logic (no DOM, testable in Node & browser) */
 (function (global) {
   'use strict';
-  var VERSION = '1.2.0';
+  var VERSION = '1.2.1';
   /* Agent slots: 5 by default (plenty with multi-role agents); users who need
      more can add slots up to 10, because different platforms have different
      strengths. Existing users with >5 keys keep them all. */
@@ -67,7 +67,7 @@
       signupUrl: 'https://console.groq.com', keysUrl: 'https://console.groq.com/keys', testPath: '/models' },
     { id: 'openrouter', label: 'OpenRouter', strength: '一個 Key 用到好多唔同模型，方便比較同切換', bestFor: '編劇、審核，想試唔同模型嘅用家', baseUrl: 'https://openrouter.ai/api/v1', chatModel: 'openai/gpt-4o-mini', imageModel: '',
       roles: ['創意教練', '編劇', '分鏡', '審核', '通用'], purposes: ['script', 'review', 'all'],
-      budget: ['free', 'low', 'pro'], region: 'hk', card: 'maybe', difficulty: 2, pricing: 'usage',
+      budget: ['free', 'low', 'pro'], region: 'hk', card: 'maybe', difficulty: 2, pricing: 'free-tier',
       signupUrl: 'https://openrouter.ai', keysUrl: 'https://openrouter.ai/settings/keys', testPath: '/models' },
     { id: 'deepseek', label: 'DeepSeek', strength: '中文理解同寫作強，價錢相宜', bestFor: '中文劇本、分鏡文字', baseUrl: 'https://api.deepseek.com/v1', chatModel: 'deepseek-chat', imageModel: '',
       roles: ['創意教練', '編劇', '分鏡', '審核'], purposes: ['script', 'review'],
@@ -122,6 +122,34 @@
       signupUrl: '', keysUrl: '', testPath: '/models' }
   ];
   function providerById(id) { return PROVIDERS.filter(function (x) { return x.id === id; })[0] || null; }
+  /* Free-first policy (Kenny): free-tier / no-card providers are always
+     recommended before paid ones. Paid providers are optional extras and
+     never take the first recommendation slot unless the user explicitly
+     chose a professional budget. */
+  function isFreeStart(pr) { return !!pr && (pr.pricing === 'free' || pr.pricing === 'free-tier'); }
+  function isPaidOptional(pr) { return !!pr && (pr.pricing === 'usage' || pr.pricing === 'subscription'); }
+  function freeRank(pr) {
+    if (!pr) return 9;
+    if (pr.pricing === 'free-tier' && pr.card === 'no') return 0;
+    if (pr.pricing === 'free') return 1;
+    if (pr.pricing === 'free-tier') return 2;
+    if (pr.card !== 'yes') return 3;
+    return 4;
+  }
+  function sortedProvidersFreeFirst() {
+    return PROVIDERS.slice().sort(function (x, y) {
+      return freeRank(x) - freeRank(y) || x.difficulty - y.difficulty;
+    });
+  }
+  /* Quota / rate-limit errors degrade gently to the local engine.
+     Never an upsell: the UI suggests waiting for the free quota to reset
+     or continuing locally, with an optional usage-page link. */
+  function classifyApiError(status, message) {
+    var msg = String(message || '');
+    if (status === 429 || /quota|rate.?limit|insufficient|exceeded|额度|額度|余额|餘額|用量上限/i.test(msg))
+      return { kind: 'quota', messageKey: 'error.quotaGentle', fallback: 'local', upsell: false };
+    return { kind: 'generic', messageKey: 'error.aiFailed', fallback: 'local', upsell: false };
+  }
 
   /* Guided agent finder: answers -> 1-3 recommendations with reason codes.
      answers: {purpose, budget, region, tech, privacy}
@@ -154,7 +182,7 @@
       var score = 0, reasons = [];
       if (pr.purposes.indexOf(purpose) >= 0) { score += 40; reasons.push('purpose'); }
       else if (purpose === 'all' && pr.purposes.length >= 3) { score += 25; reasons.push('allround'); }
-      else if (pr.id !== 'local') score -= 30;
+      else if (pr.id !== 'local') score -= 120;
       if (pr.budget.indexOf(budget) >= 0) { score += 20; reasons.push(budget === 'free' ? 'free' : 'budget'); }
       if (region === 'hk' && pr.region === 'hk') { score += 15; reasons.push('hk'); }
       if (region === 'mainland' && pr.region === 'mainland') { score += 15; reasons.push('mainland'); }
@@ -165,11 +193,22 @@
       if (tech === 'pro' && pr.difficulty === 3) { score += 8; reasons.push('pro'); }
       if (privacy === 'local' && pr.id === 'local') { score += 60; reasons.push('privacy'); }
       if (pr.id === 'local' && privacy !== 'local') score -= 25;
-      if (score > 0) scored.push({ providerId: pr.id, score: score, reasons: reasons });
+      if (budget !== 'pro') {
+        if (isFreeStart(pr)) { score += 30; if (reasons.indexOf('free') < 0) reasons.push('free'); }
+        if (pr.card === 'no') score += 10;
+        if (isPaidOptional(pr)) score -= 40;
+      } else if (isPaidOptional(pr)) reasons.push('proPaid');
+      if (score > 0) scored.push({ providerId: pr.id, score: score, reasons: reasons,
+        freeStart: isFreeStart(pr), paidOptional: isPaidOptional(pr), freeRank: freeRank(pr) });
     });
-    scored.sort(function (x, y) { return y.score - x.score; });
+    scored.sort(function (x, y) {
+      if (privacy === 'local' && (x.providerId === 'local') !== (y.providerId === 'local'))
+        return x.providerId === 'local' ? -1 : 1;
+      if (budget !== 'pro' && x.freeRank !== y.freeRank) return x.freeRank - y.freeRank;
+      return y.score - x.score;
+    });
     var top = scored.slice(0, 3);
-    if (!top.length) top = [{ providerId: 'local', score: 1, reasons: ['privacy', 'free'] }];
+    if (!top.length) top = [{ providerId: 'local', score: 1, reasons: ['privacy', 'free'], freeStart: true, paidOptional: false, freeRank: 1 }];
     return top;
   }
   /* Estimate provider from a pasted key's prefix. Honest: many providers share
@@ -242,11 +281,13 @@
       slotDefs.forEach(function (def) {
         var pid = def.providerId || bestForPurpose(def.purpose, def.budget, used);
         if (pid !== 'local') used.push(pid);
-        slots.push({ providerId: pid, roles: def.roles, why: def.why });
+        var slotPr = providerById(pid);
+        slots.push({ providerId: pid, roles: def.roles, why: def.why,
+          freeStart: isFreeStart(slotPr), paidOptional: isPaidOptional(slotPr) });
       });
       var covered = [];
       slots.forEach(function (s) { s.roles.forEach(function (r) { if (covered.indexOf(r) < 0) covered.push(r); }); });
-      return { tier: tier, count: slots.filter(function (s) { return s.providerId !== 'local'; }).length,
+      return { tier: tier, recommendedDefault: tier === 'free', count: slots.filter(function (s) { return s.providerId !== 'local'; }).length,
                slots: slots, coveredRoles: covered };
     }
     return [
@@ -291,9 +332,9 @@
   }
   function signupSteps(providerId) {
     var pr = providerById(providerId);
-    var steps = ['openSite', 'register', 'openKeys', 'createKey', 'copyKey', 'pasteBack'];
-    if (pr && pr.keyPair) steps.splice(4, 0, 'keyPair');
-    if (pr && pr.card === 'yes') steps.splice(2, 0, 'payment');
+    var steps = ['openSite', 'register', 'checkFreeQuota', 'openKeys', 'createKey', 'copyKey', 'pasteBack'];
+    if (pr && pr.keyPair) steps.splice(5, 0, 'keyPair');
+    if (pr && pr.card === 'yes') steps.splice(3, 0, 'payment');
     return steps;
   }
 
@@ -747,6 +788,8 @@
     validateKeyEntry: validateKeyEntry, maskKey: maskKey, estimateCost: estimateCost,
     providerById: providerById, AGENT_QUESTIONS: AGENT_QUESTIONS, PURPOSE_ROLE: PURPOSE_ROLE,
     recommendAgents: recommendAgents, detectProvider: detectProvider,
+    isFreeStart: isFreeStart, isPaidOptional: isPaidOptional, freeRank: freeRank,
+    sortedProvidersFreeFirst: sortedProvidersFreeFirst, classifyApiError: classifyApiError,
     roleCoverage: roleCoverage, signupSteps: signupSteps, keyRoles: keyRoles, keySlotInfo: keySlotInfo,
     recommendCombos: recommendCombos, routeTask: routeTask, TASK_ROLE: TASK_ROLE,
     UPLOAD_PLATFORMS: UPLOAD_PLATFORMS, recommendUpload: recommendUpload, buildUploadText: buildUploadText,

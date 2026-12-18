@@ -202,7 +202,7 @@ test('provider links are official domains only', () => {
   });
   assert.strictEqual(Core.providerById('gemini').hkUnsupported, true);
 });
-test('version is 1.2.0', () => assert.strictEqual(Core.VERSION, '1.2.0'));
+test('version is 1.2.1', () => assert.strictEqual(Core.VERSION, '1.2.1'));
 test('recommended combos 1/3/5 with strengths split', () => {
   const combos = Core.recommendCombos({ region: 'hk', budget: 'low', tech: 'beginner' });
   assert.deepStrictEqual(combos.map(c => c.tier), ['free', 'balanced', 'pro']);
@@ -217,6 +217,56 @@ test('recommended combos 1/3/5 with strengths split', () => {
   const nocard = Core.recommendCombos({ region: 'nocard', budget: 'free' });
   nocard.forEach(c => c.slots.forEach(s =>
     assert.notStrictEqual(Core.providerById(s.providerId).card, 'yes', s.providerId)));
+});
+test('free-first: paid never first unless pro budget', () => {
+  ['script','image','video','voice','review','all'].forEach(purpose => {
+    ['free','low'].forEach(budget => {
+      const recs = Core.recommendAgents({ purpose, budget, region: 'hk', tech: 'beginner', privacy: 'normal' });
+      assert.strictEqual(recs[0].paidOptional, false, purpose + '/' + budget + ' -> ' + recs[0].providerId);
+      assert.strictEqual(recs[0].freeStart, true, purpose + '/' + budget);
+      // free-rank order is non-decreasing (free before paid)
+      for (let i = 1; i < recs.length; i++)
+        assert.ok(recs[i].freeRank >= recs[i-1].freeRank, purpose + '/' + budget);
+      recs.forEach(r => assert.strictEqual(typeof r.freeStart, 'boolean'));
+    });
+  });
+  const pro = Core.recommendAgents({ purpose: 'image', budget: 'pro', region: 'hk', tech: 'pro', privacy: 'normal' });
+  if (pro[0].paidOptional) assert.ok(pro[0].reasons.includes('proPaid'), 'paid first must explain pro budget');
+});
+test('combos default to free, paid slots flagged optional', () => {
+  const combos = Core.recommendCombos({ region: 'hk', budget: 'low', tech: 'beginner' });
+  assert.strictEqual(combos[0].tier, 'free');
+  assert.strictEqual(combos[0].recommendedDefault, true);
+  assert.ok(combos.slice(1).every(c => !c.recommendedDefault));
+  assert.ok(combos[0].slots.every(s => !s.paidOptional), 'free combo has no paid slot');
+  combos.forEach(c => c.slots.forEach(s => {
+    const pr = Core.providerById(s.providerId);
+    assert.strictEqual(s.paidOptional, Core.isPaidOptional(pr), s.providerId);
+    assert.strictEqual(s.freeStart, Core.isFreeStart(pr), s.providerId);
+  }));
+});
+test('quota error degrades gently, no upsell', () => {
+  [429, 0].forEach(st => {
+    const c = Core.classifyApiError(st, st ? '' : 'insufficient_quota exceeded');
+    assert.strictEqual(c.kind, 'quota');
+    assert.strictEqual(c.messageKey, 'error.quotaGentle');
+    assert.strictEqual(c.fallback, 'local');
+    assert.strictEqual(c.upsell, false);
+  });
+  assert.strictEqual(Core.classifyApiError(401, 'invalid key').kind, 'generic');
+  ['zh-Hant','zh-Hans','en'].forEach(lang => {
+    const txt = I18n.STRINGS['error.quotaGentle'][lang];
+    assert.ok(txt && !/升級|付費升級|upgrade now|立即購買/i.test(txt), lang);
+  });
+});
+test('advantage table sorted free first + signup checks free quota before card', () => {
+  const sorted = Core.sortedProvidersFreeFirst();
+  for (let i = 1; i < sorted.length; i++)
+    assert.ok(Core.freeRank(sorted[i]) >= Core.freeRank(sorted[i-1]));
+  assert.strictEqual(Core.isFreeStart(sorted[0]), true);
+  const steps = Core.signupSteps('openai');
+  assert.ok(steps.indexOf('checkFreeQuota') >= 0);
+  assert.ok(steps.indexOf('checkFreeQuota') < steps.indexOf('payment'), 'free-quota reminder before card step');
 });
 test('every provider declares strength + best-for', () => {
   Core.PROVIDERS.forEach(pr => {

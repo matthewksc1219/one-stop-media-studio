@@ -37,7 +37,7 @@ Whenever a later step is missing data, the same guided cards ask for it instead 
 - **Trilingual UI**: Traditional Chinese (default, Hong Kong wording), Simplified Chinese, English — instant switch, remembered.
 - **Platform Resource Centre**: references existing products and GitHub open-source projects, recommends a platform per shot with reasons, licences and hardware labelled honestly.
 
-## Guided AI agent sign-up & key entry (v1.2.0)
+## Guided AI agent sign-up & key entry (v1.2.1, free first)
 
 Not sure which AI provider to apply for, how to sign up, or where to paste the key? The AI Key Centre and step 6 of first-run setup include "Find the right AI agent for you":
 
@@ -48,6 +48,10 @@ Not sure which AI provider to apply for, how to sign up, or where to paste the k
 5. **Role coverage checklist**: see which roles already have an agent and which do not; fill gaps with one tap. Uncovered roles fall back to the local engine, so everything still works.
 
 Child mode hides the whole sign-up guide and external links; teens are reminded to ask a parent/guardian before binding a card or subscribing.
+
+## New in v1.2.1
+
+- **Free first**: providers with a free tier or no card needed always rank first with a "🆓 Free to start" badge; paid providers are optional extras labelled "💳 Paid optional" with their pricing model, and never rank first unless you chose a professional budget. The free-start combo is the default recommendation; paid slots in balanced/pro combos can be skipped (local/free fallback). When a free quota runs out, the studio gently falls back to the local engine — no paid-upgrade upsell. Sign-up checklists remind you to check the free quota before binding any card.
 
 ## New in v1.2.0
 

@@ -1,5 +1,5 @@
 /* Service worker: cache app shell for offline use. No user data, no API keys. */
-var CACHE = 'one-stop-media-studio-v3';
+var CACHE = 'one-stop-media-studio-v4';
 var SHELL = [
   './', './index.html', './css/app.css',
   './js/core.js', './js/i18n.js', './js/media.js', './js/app.js',
