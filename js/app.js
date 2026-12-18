@@ -146,6 +146,7 @@
     else if (view === 'projects') main.innerHTML = viewProjects(), bindProjects();
     else if (view === 'resources') main.innerHTML = viewResources(), bindResources();
     else if (view === 'keys') main.innerHTML = viewKeys(), bindKeys();
+    else if (view === 'agent') main.innerHTML = viewAgent(), bindAgent();
     else if (view === 'settings') main.innerHTML = viewSettings(), bindSettings();
     window.scrollTo(0, 0);
   }
@@ -227,30 +228,33 @@
       }).join('') + '</div>';
     } else if (step === 'details') {
       body = '<h2>' + esc(t('wizard.details')) + '</h2>' +
-        '<label class="field"><span>用途</span><select id="wizPurpose">' + Core.PURPOSES.map(function (p) {
+        '<label class="field"><span>' + esc(t('field.purpose')) + '</span><select id="wizPurpose">' + Core.PURPOSES.map(function (p) {
           return '<option ' + (d.brief.purpose === p ? 'selected' : '') + '>' + esc(p) + '</option>'; }).join('') + '</select></label>' +
-        '<label class="field"><span>俾邊個睇？</span><input id="wizAudience" value="' + esc(d.brief.audience) + '" placeholder="例如：家長同小朋友"></label>' +
+        '<label class="field"><span>' + esc(t('field.audience')) + '</span><input id="wizAudience" value="' + esc(d.brief.audience) + '" placeholder="例如：家長同小朋友"></label>' +
         (d.outputType !== 'image'
-          ? '<label class="field"><span>片長</span><select id="wizDuration">' +
+          ? '<label class="field"><span>' + esc(t('field.duration')) + '</span><select id="wizDuration">' +
             [15, 30, 60, 120, 180].map(function (s) { return '<option value="' + s + '"' + (d.brief.durationSec === s ? ' selected' : '') + '>' + s + ' 秒</option>'; }).join('') + '</select></label>'
           : '<label class="field"><span>' + esc(t('image.use')) + '</span><select id="wizImageUse">' +
             Core.IMAGE_USES.map(function (u) { return '<option value="' + u.id + '"' + (d.brief.imageUse === u.id ? ' selected' : '') + '>' + esc(u.label) + '</option>'; }).join('') + '</select></label>' +
             '<label class="field"><span>' + esc(t('image.count')) + '</span><input type="number" id="wizImageCount" min="1" max="12" value="' + d.brief.imageCount + '"></label>') +
-        '<label class="field"><span>比例／尺寸</span><select id="wizAspect">' + Core.ASPECTS.map(function (a) {
+        '<label class="field"><span>' + esc(t('field.aspect')) + '</span><select id="wizAspect">' + Core.ASPECTS.map(function (a) {
           return '<option value="' + a.id + '"' + (d.brief.aspect === a.id ? ' selected' : '') + '>' + esc(a.label) + '</option>'; }).join('') + '</select></label>';
     } else if (step === 'key') {
       body = '<h2>' + esc(t('wizard.key')) + '</h2><div class="notice">' + esc(t('wizard.keyHelp')) + '</div>' +
         (d.ageMode === 'child' ? '<p class="muted">' + esc(t('child.hidden')) + '</p>'
-          : '<p class="muted">而家有 ' + keys.length + ' 個 Key。可以之後先喺「AI Key 中心」加，唔使而家決定。</p>');
+          : '<p class="muted">而家有 ' + keys.length + ' 個 Key。可以之後先喺「AI Key 中心」加，唔使而家決定。</p>' +
+            '<div class="btnrow"><button type="button" class="btn warm" id="wizAgentGuide">' +
+            esc(t('agent.start')) + '</button></div>' +
+            '<p class="muted small">' + esc(t('agent.intro')) + '</p>');
     } else if (step === 'confirm') {
       body = '<h2>' + esc(t('wizard.confirm')) + '</h2><dl class="kv">' +
-        '<dt>邊個用</dt><dd>' + esc((Core.AGE_MODES.filter(function (a) { return a.id === d.ageMode; })[0] || {}).label || d.ageMode) + (d.sen ? '＋SEN 易讀' : '') + '</dd>' +
+        '<dt>' + esc(t('field.whoUses')) + '</dt><dd>' + esc((Core.AGE_MODES.filter(function (a) { return a.id === d.ageMode; })[0] || {}).label || d.ageMode) + (d.sen ? '＋SEN 易讀' : '') + '</dd>' +
         '<dt>整咩</dt><dd>' + esc(outputLabel(d.outputType)) + '</dd>' +
-        '<dt>想法</dt><dd>' + esc(d.idea || '（未填，會用溫暖小故事範例）') + '</dd>' +
-        '<dt>風格</dt><dd>' + esc(Core.styleById(d.brief.style).label) + '</dd>' +
+        '<dt>' + esc(t('field.idea')) + '</dt><dd>' + esc(d.idea || '（未填，會用溫暖小故事範例）') + '</dd>' +
+        '<dt>' + esc(t('field.style')) + '</dt><dd>' + esc(Core.styleById(d.brief.style).label) + '</dd>' +
         '<dt>用途／受眾</dt><dd>' + esc(d.brief.purpose) + '／' + esc(d.brief.audience) + '</dd>' +
-        '<dt>比例</dt><dd>' + esc(d.brief.aspect) + '</dd></dl>' +
-        '<label class="field"><span>項目名</span><input id="wizName" value="' + esc(d.name === '未命名項目' ? (d.idea || '我的作品').slice(0, 24) : d.name) + '"></label>';
+        '<dt>' + esc(t('field.aspect')) + '</dt><dd>' + esc(d.brief.aspect) + '</dd></dl>' +
+        '<label class="field"><span>' + esc(t('field.projectName')) + '</span><input id="wizName" value="' + esc(d.name === '未命名項目' ? (d.idea || '我的作品').slice(0, 24) : d.name) + '"></label>';
     }
     var foot = '<div class="btnrow">' +
       (wiz.step > 0 ? '<button type="button" class="btn" id="wizBack">← ' + esc(t('common.back')) + '</button>' : '') +
@@ -289,6 +293,8 @@
       $('#wizIdea').value = idea;
       $('#wizInspireOut').innerHTML = '<div class="notice">' + Object.keys(cards).map(function (k) { return esc(k) + '：' + esc(cards[k]); }).join('｜') + '</div>';
     });
+    var wag = $('#wizAgentGuide');
+    if (wag) wag.addEventListener('click', function () { wizCollect(); startAgentGuide({ returnTo: 'wizard' }); });
     $('#wizHelp').addEventListener('click', function () {
       var helps = {
         who: '揀年齡唔係考試，係幫中心調校字體大小、步驟多少同範本。小朋友模式會收起 API Key 同外部連結，要大人陪同。',
@@ -521,21 +527,21 @@
   }
   function stepBrief(p) {
     return '<div class="card"><h2>' + esc(t('step.brief')) + '</h2>' +
-      '<label class="field"><span>項目名</span><input id="pName" value="' + esc(p.name) + '"></label>' +
-      '<label class="field"><span>想法（一句話）</span><textarea id="pIdea">' + esc(p.idea) + '</textarea></label>' +
+      '<label class="field"><span>' + esc(t('field.projectName')) + '</span><input id="pName" value="' + esc(p.name) + '"></label>' +
+      '<label class="field"><span>' + esc(t('field.idea')) + '</span><textarea id="pIdea">' + esc(p.idea) + '</textarea></label>' +
       '<div class="btnrow"><button type="button" class="btn" id="ideaVoice">🎙️ ' + esc(t('common.voice')) + '</button>' +
       '<button type="button" class="btn" id="goWorkshop">💡 ' + esc(t('nav.ideas')) + '</button></div>' +
-      '<label class="field"><span>用途</span><select id="pPurpose">' + Core.PURPOSES.map(function (x) {
+      '<label class="field"><span>' + esc(t('field.purpose')) + '</span><select id="pPurpose">' + Core.PURPOSES.map(function (x) {
         return '<option ' + (p.brief.purpose === x ? 'selected' : '') + '>' + esc(x) + '</option>'; }).join('') + '</select></label>' +
-      '<label class="field"><span>俾邊個睇？</span><input id="pAudience" value="' + esc(p.brief.audience) + '"></label>' +
+      '<label class="field"><span>' + esc(t('field.audience')) + '</span><input id="pAudience" value="' + esc(p.brief.audience) + '"></label>' +
       (p.outputType !== 'image'
-        ? '<label class="field"><span>片長（秒）</span><input type="number" id="pDuration" min="10" max="600" value="' + p.brief.durationSec + '"></label>'
+        ? '<label class="field"><span>' + esc(t('field.durationSec')) + '</span><input type="number" id="pDuration" min="10" max="600" value="' + p.brief.durationSec + '"></label>'
         : '<label class="field"><span>' + esc(t('image.use')) + '</span><select id="pImageUse">' + Core.IMAGE_USES.map(function (u) {
             return '<option value="' + u.id + '"' + (p.brief.imageUse === u.id ? ' selected' : '') + '>' + esc(u.label) + '</option>'; }).join('') + '</select></label>' +
           '<label class="field"><span>' + esc(t('image.count')) + '</span><input type="number" id="pImageCount" min="1" max="12" value="' + p.brief.imageCount + '"></label>') +
-      '<label class="field"><span>風格</span><select id="pStyle">' + Core.STYLES.map(function (s) {
+      '<label class="field"><span>' + esc(t('field.style')) + '</span><select id="pStyle">' + Core.STYLES.map(function (s) {
         return '<option value="' + s.id + '"' + (p.brief.style === s.id ? ' selected' : '') + '>' + esc(s.label) + '</option>'; }).join('') + '</select></label>' +
-      '<label class="field"><span>比例／尺寸</span><select id="pAspect">' + Core.ASPECTS.map(function (a) {
+      '<label class="field"><span>' + esc(t('field.aspect')) + '</span><select id="pAspect">' + Core.ASPECTS.map(function (a) {
         return '<option value="' + a.id + '"' + (p.brief.aspect === a.id ? ' selected' : '') + '>' + esc(a.label) + '</option>'; }).join('') + '</select></label>' +
       '<div class="btnrow"><button type="button" class="btn primary" id="rebuildContent">按需求重新生成</button>' +
       (p.outputType !== 'image' ? '<button type="button" class="btn warm" id="oneClickBtn">⚡ ' + esc(t('home.oneclick')) + '</button>' : '') + '</div></div>';
@@ -546,9 +552,9 @@
       '（目標 ' + Core.fmtTime(p.brief.durationSec) + '）。</p>' +
       p.scenes.map(function (s, i) {
         return '<div class="shot"><strong>' + esc(s.title) + '</strong>' +
-          '<label class="field"><span>畫面／劇情</span><textarea data-scene-desc="' + i + '">' + esc(s.desc) + '</textarea></label>' +
-          '<label class="field"><span>旁白／對白（廣東話）</span><textarea data-scene-narr="' + i + '">' + esc(s.narration) + '</textarea></label>' +
-          '<label class="field"><span>秒數</span><input type="number" min="2" max="60" data-scene-dur="' + i + '" value="' + s.durationSec + '"></label>' +
+          '<label class="field"><span>' + esc(t('field.sceneDesc')) + '</span><textarea data-scene-desc="' + i + '">' + esc(s.desc) + '</textarea></label>' +
+          '<label class="field"><span>' + esc(t('field.narration')) + '</span><textarea data-scene-narr="' + i + '">' + esc(s.narration) + '</textarea></label>' +
+          '<label class="field"><span>' + esc(t('field.seconds')) + '</span><input type="number" min="2" max="60" data-scene-dur="' + i + '" value="' + s.durationSec + '"></label>' +
           '<div class="btnrow"><button type="button" class="btn" data-speak-scene="' + i + '">🔊 ' + esc(t('common.read')) + '</button>' +
           '<button type="button" class="btn" data-del-scene="' + i + '">' + esc(t('common.delete')) + '</button></div></div>';
       }).join('') +
@@ -561,9 +567,9 @@
     return '<div class="card"><h2>' + esc(t('step.characters')) + '</h2>' +
       '<p class="muted">角色卡加畫風鎖定，令每個鏡頭嘅角色唔變樣。風格：' + esc(Core.styleById(p.brief.style).label) + '</p>' +
       p.characters.map(function (c, i) {
-        return '<div class="shot"><label class="field"><span>角色名</span><input data-char-name="' + i + '" value="' + esc(c.name) + '"></label>' +
-          '<label class="field"><span>外貌／服裝／標誌特徵</span><textarea data-char-look="' + i + '">' + esc(c.look) + '</textarea></label>' +
-          (advanced() ? '<label class="field"><span>一致性 token（英文）</span><textarea data-char-token="' + i + '">' + esc(c.token) + '</textarea></label>' : '') +
+        return '<div class="shot"><label class="field"><span>' + esc(t('field.charName')) + '</span><input data-char-name="' + i + '" value="' + esc(c.name) + '"></label>' +
+          '<label class="field"><span>' + esc(t('field.charLook')) + '</span><textarea data-char-look="' + i + '">' + esc(c.look) + '</textarea></label>' +
+          (advanced() ? '<label class="field"><span>' + esc(t('field.charToken')) + '</span><textarea data-char-token="' + i + '">' + esc(c.token) + '</textarea></label>' : '') +
           '</div>';
       }).join('') +
       '<div class="btnrow"><button type="button" class="btn" id="addChar">＋ 加角色</button>' +
@@ -579,17 +585,17 @@
         var recs = Core.recommendPlatforms(s, p);
         return '<div class="shot"><strong>鏡 ' + (i + 1) + '｜' + esc(s.title) + '</strong>' +
           (s.imageData ? '<img class="thumb" alt="分鏡圖" src="' + s.imageData + '">' : '') +
-          '<label class="field"><span>畫面描述</span><textarea data-shot-desc="' + i + '">' + esc(s.desc) + '</textarea></label>' +
-          '<label class="field"><span>字幕</span><input data-shot-sub="' + i + '" value="' + esc(s.subtitle) + '"></label>' +
-          '<label class="field"><span>秒數</span><input type="number" min="2" max="30" data-shot-dur="' + i + '" value="' + s.durationSec + '"></label>' +
-          '<label class="field"><span>運鏡</span><select data-shot-cam="' + i + '">' + Core.CAMERAS.map(function (c) {
+          '<label class="field"><span>' + esc(t('field.shotDesc')) + '</span><textarea data-shot-desc="' + i + '">' + esc(s.desc) + '</textarea></label>' +
+          '<label class="field"><span>' + esc(t('field.subtitle')) + '</span><input data-shot-sub="' + i + '" value="' + esc(s.subtitle) + '"></label>' +
+          '<label class="field"><span>' + esc(t('field.seconds')) + '</span><input type="number" min="2" max="30" data-shot-dur="' + i + '" value="' + s.durationSec + '"></label>' +
+          '<label class="field"><span>' + esc(t('field.camera')) + '</span><select data-shot-cam="' + i + '">' + Core.CAMERAS.map(function (c) {
             return '<option ' + (s.camera === c ? 'selected' : '') + '>' + esc(c) + '</option>'; }).join('') + '</select></label>' +
-          '<label class="field"><span>轉場</span><select data-shot-trans="' + i + '">' + Core.TRANSITIONS.map(function (c) {
+          '<label class="field"><span>' + esc(t('field.transition')) + '</span><select data-shot-trans="' + i + '">' + Core.TRANSITIONS.map(function (c) {
             return '<option ' + (s.transition === c ? 'selected' : '') + '>' + esc(c) + '</option>'; }).join('') + '</select></label>' +
           (advanced() ? '<details><summary>提示詞（進階）</summary>' +
-            '<label class="field"><span>畫面提示詞</span><textarea data-shot-ip="' + i + '">' + esc(s.imagePrompt) + '</textarea></label>' +
-            '<label class="field"><span>影片提示詞</span><textarea data-shot-vp="' + i + '">' + esc(s.videoPrompt) + '</textarea></label>' +
-            '<label class="field"><span>負面提示詞</span><textarea data-shot-neg="' + i + '">' + esc(s.negative) + '</textarea></label>' +
+            '<label class="field"><span>' + esc(t('field.promptImage')) + '</span><textarea data-shot-ip="' + i + '">' + esc(s.imagePrompt) + '</textarea></label>' +
+            '<label class="field"><span>' + esc(t('field.promptVideo')) + '</span><textarea data-shot-vp="' + i + '">' + esc(s.videoPrompt) + '</textarea></label>' +
+            '<label class="field"><span>' + esc(t('field.promptNegative')) + '</span><textarea data-shot-neg="' + i + '">' + esc(s.negative) + '</textarea></label>' +
             '<label class="field"><span>seed</span><input type="number" data-shot-seed="' + i + '" value="' + s.seed + '"></label>' +
             '<div class="btnrow"><button type="button" class="btn" data-copy-prompt="' + i + '">' + esc(t('common.copy')) + '提示詞</button></div></details>' : '') +
           '<p class="muted small">平台推薦：' + recs.map(function (r) { return '<strong>' + esc(r.name) + '</strong>（' + esc(r.reason) + '）'; }).join('；') + '</p>' +
@@ -604,14 +610,14 @@
     return '<div class="shot imgitem"><strong>' + esc(item.title) + '</strong>' +
       (item.imageData ? '<img class="thumb" alt="' + esc(item.title) + '" src="' + item.imageData + '">' : '<p class="muted">未有圖</p>') +
       '<p class="muted small">' + esc(item.imageSource === 'ai' ? 'AI 生成（自帶 Key）' : item.imageSource === 'upload' ? '自己上載' : '本機插圖生成') + '</p>' +
-      '<label class="field"><span>畫面描述</span><textarea data-item-desc="' + kind + ':' + i + '">' + esc(item.desc) + '</textarea></label>' +
-      (kind === 'image' ? '<label class="field"><span>圖上文字（可留空）</span><input data-item-text="' + i + '" value="' + esc(item.text || '') + '"></label>' : '') +
-      '<label class="field"><span>調色</span><select data-item-filter="' + kind + ':' + i + '">' +
+      '<label class="field"><span>' + esc(t('field.shotDesc')) + '</span><textarea data-item-desc="' + kind + ':' + i + '">' + esc(item.desc) + '</textarea></label>' +
+      (kind === 'image' ? '<label class="field"><span>' + esc(t('field.imageText')) + '</span><input data-item-text="' + i + '" value="' + esc(item.text || '') + '"></label>' : '') +
+      '<label class="field"><span>' + esc(t('field.colorGrade')) + '</span><select data-item-filter="' + kind + ':' + i + '">' +
       [['none', '原色'], ['film', '電影'], ['fresh', '清新'], ['retro', '懷舊'], ['vivid', '鮮豔'], ['bw', '黑白']].map(function (f) {
         return '<option value="' + f[0] + '"' + (item.filter === f[0] ? ' selected' : '') + '>' + f[1] + '</option>'; }).join('') + '</select></label>' +
-      (advanced() ? '<label class="field"><span>亮度 ' + item.brightness + '</span><input type="range" min="50" max="150" data-item-bright="' + kind + ':' + i + '" value="' + item.brightness + '"></label>' +
-        '<label class="field"><span>對比 ' + item.contrast + '</span><input type="range" min="50" max="150" data-item-contrast="' + kind + ':' + i + '" value="' + item.contrast + '"></label>' +
-        '<label class="field"><span>飽和 ' + item.saturate + '</span><input type="range" min="0" max="200" data-item-sat="' + kind + ':' + i + '" value="' + item.saturate + '"></label>' +
+      (advanced() ? '<label class="field"><span>' + esc(t('field.brightness')) + ' ' + item.brightness + '</span><input type="range" min="50" max="150" data-item-bright="' + kind + ':' + i + '" value="' + item.brightness + '"></label>' +
+        '<label class="field"><span>' + esc(t('field.contrast')) + ' ' + item.contrast + '</span><input type="range" min="50" max="150" data-item-contrast="' + kind + ':' + i + '" value="' + item.contrast + '"></label>' +
+        '<label class="field"><span>' + esc(t('field.saturate')) + ' ' + item.saturate + '</span><input type="range" min="0" max="200" data-item-sat="' + kind + ':' + i + '" value="' + item.saturate + '"></label>' +
         '<details><summary>提示詞（進階）</summary><pre>' + esc(item.imagePrompt) + '</pre></details>' : '') +
       '<div class="btnrow">' +
       '<button type="button" class="btn" data-gen-local="' + kind + ':' + i + '">🎨 本機生成／換一款</button>' +
@@ -635,14 +641,14 @@
   }
   function stepAudio(p) {
     return '<div class="card"><h2>' + esc(t('step.audio')) + '</h2>' +
-      '<label class="field"><span>背景音樂</span><select id="musicType">' +
+      '<label class="field"><span>' + esc(t('field.music')) + '</span><select id="musicType">' +
       [['generated', '本機生成配樂（無版權問題）'], ['upload', '上載自己音樂'], ['none', '無音樂']].map(function (m) {
         return '<option value="' + m[0] + '"' + (p.settings.music === m[0] ? ' selected' : '') + '>' + m[1] + '</option>'; }).join('') + '</select></label>' +
-      '<label class="field"><span>配樂情緒</span><select id="musicMood">' +
+      '<label class="field"><span>' + esc(t('field.musicMood')) + '</span><select id="musicMood">' +
       [['warm', '溫暖'], ['happy', '開心'], ['calm', '平靜'], ['film', '電影感']].map(function (m) {
         return '<option value="' + m[0] + '"' + (p.settings.musicMood === m[0] ? ' selected' : '') + '>' + m[1] + '</option>'; }).join('') + '</select></label>' +
-      '<label class="field"><span>上載音樂檔</span><input type="file" id="musicFile" accept="audio/*"></label>' +
-      '<label class="field"><span><input type="checkbox" id="subtitlesOn" style="width:auto" ' + (p.settings.subtitles ? 'checked' : '') + '> 字幕燒入影片（預設開）</span></label>' +
+      '<label class="field"><span>' + esc(t('field.musicUpload')) + '</span><input type="file" id="musicFile" accept="audio/*"></label>' +
+      '<label class="field"><span><input type="checkbox" id="subtitlesOn" style="width:auto" ' + (p.settings.subtitles ? 'checked' : '') + '> ' + esc(t('field.subtitlesOn')) + '</span></label>' +
       '<h3>逐鏡旁白</h3><p class="muted">可以錄自己聲音逐鏡錄，或者用朗讀預覽。錄音只存喺呢部裝置嘅今次工作階段。</p>' +
       p.shots.map(function (s, i) {
         return '<div class="shot"><strong>鏡 ' + (i + 1) + '</strong><p>' + esc(s.narration) + '</p>' +
@@ -692,7 +698,7 @@
         '<button type="button" class="btn" data-interop="mpt">MoneyPrinterTurbo 設定</button>' +
         '<button type="button" class="btn" data-interop="remotion">Remotion props</button>' +
         '<button type="button" class="btn" data-interop="ffmpeg">FFmpeg 指令</button></div>' +
-        '<label class="field"><span>成本估算：每張圖／每段片單價（你自己填）</span>' +
+        '<label class="field"><span>' + esc(t('field.unitPrice')) + '</span>' +
         '<input type="number" id="unitPrice" min="0" step="0.01" value="0"></label><p id="costOut" class="muted"></p>' +
         '<pre id="interopOut" hidden></pre>' : '') +
       '</div>';
@@ -1082,25 +1088,367 @@
     $$('[data-resfilter]').forEach(function (b) { b.addEventListener('click', function () { resFilter = b.dataset.resfilter; render(); }); });
   }
 
+  /* ---------- AI agent guide: find, apply, paste ---------- */
+  function roleLabel(role) {
+    var map = {
+      '創意教練': { 'zh-Hans': '创意教练', en: 'Creative coach' },
+      '編劇': { 'zh-Hans': '编剧', en: 'Scriptwriter' },
+      '分鏡': { 'zh-Hans': '分镜', en: 'Storyboard' },
+      '畫面生成': { 'zh-Hans': '画面生成', en: 'Image generation' },
+      '影片': { 'zh-Hans': '影片', en: 'Video' },
+      '旁白': { 'zh-Hans': '旁白', en: 'Voice-over' },
+      '審核': { 'zh-Hans': '审核', en: 'Review' },
+      '通用': { 'zh-Hans': '通用', en: 'General' }
+    };
+    var m = map[role];
+    return m ? (m[I18n.getLang()] || role) : role;
+  }
+  function providerLabel(pr) {
+    if (pr.id === 'local') return I18n.getLang() === 'en' ? 'Local engine (no key)' :
+      I18n.getLang() === 'zh-Hans' ? '本机引擎（不用 Key）' : pr.label;
+    if (pr.id === 'custom') return I18n.getLang() === 'en' ? 'Custom (OpenAI-compatible)' :
+      I18n.getLang() === 'zh-Hans' ? '自定义（OpenAI 兼容）' : pr.label;
+    return pr.label;
+  }
+  function authHeaders(providerId, key) {
+    if (providerId === 'elevenlabs') return { 'xi-api-key': key };
+    if (providerId === 'fal') return { 'Authorization': 'Key ' + key };
+    return { 'Authorization': 'Bearer ' + key };
+  }
+  /* Test a key directly from the browser. Resolves {ok, status} or {ok:null}
+     when the provider has no simple test endpoint. Never sends the key anywhere
+     except the provider base URL the user confirmed. */
+  function testKeyConnection(entry) {
+    var pr = Core.providerById(entry.provider);
+    var testPath = pr ? pr.testPath : '/models';
+    if (!testPath || !entry.baseUrl) return Promise.resolve({ ok: null });
+    return fetch(entry.baseUrl.replace(/\/$/, '') + testPath, { headers: authHeaders(entry.provider, entry.key) })
+      .then(function (r) { return { ok: r.ok, status: r.status }; })
+      .catch(function () { return { ok: false, status: 0 }; });
+  }
+  function coverageHtml() {
+    var cov = Core.roleCoverage(keys);
+    return '<div class="card"><h2>🧩 ' + esc(t('agent.coverage')) + '</h2>' +
+      '<p class="muted">' + esc(t('agent.coverageNote')) + '</p>' +
+      '<div class="coverage">' + cov.map(function (c) {
+        var status = c.status === 'direct' ? t('agent.covered') + (c.keyName ? '（' + c.keyName + '）' : '')
+          : c.status === 'via-general' ? t('agent.viaGeneral') : t('agent.missing');
+        return '<div class="covrow"><span class="covrole">' + esc(roleLabel(c.role)) + '</span>' +
+          '<span class="covstatus">' + esc(status) + '</span>' +
+          (c.status === 'missing' && !isChild()
+            ? '<button type="button" class="btn" data-fill-role="' + esc(c.role) + '">' + esc(t('agent.fillRole')) + '</button>' : '') +
+          '</div>';
+      }).join('') + '</div></div>';
+  }
+  function bindCoverage() {
+    $$('[data-fill-role]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var role = b.dataset.fillRole;
+        var purpose = Object.keys(Core.PURPOSE_ROLE).filter(function (k) { return Core.PURPOSE_ROLE[k] === role; })[0] || 'all';
+        if (role === '創意教練' || role === '分鏡') purpose = 'script';
+        startAgentGuide({ purpose: purpose, role: role, returnTo: 'keys' });
+      });
+    });
+  }
+
+  /* Guided paste form: paste key -> detect provider -> auto-fill -> test -> save.
+     Used both in the Key centre and at the end of the agent guide. */
+  var pastePrefill = { providerId: '', role: '通用' };
+  function pasteFormHtml() {
+    var providers = Core.PROVIDERS.filter(function (pr) { return pr.id !== 'local'; });
+    var sel = pastePrefill.providerId || 'groq';
+    var pr = Core.providerById(sel) || providers[0];
+    return '<div class="card"><h2>🔑 ' + esc(t('agent.pasteTitle')) + '</h2>' +
+      '<p class="muted">' + esc(t('agent.pasteHelp')) + '</p>' +
+      '<label class="field"><span>API Key</span>' +
+      '<input id="gfKey" type="password" autocomplete="off" placeholder="sk-… / gsk_… / r8_…"></label>' +
+      '<div id="gfDetect" class="muted" aria-live="polite"></div>' +
+      '<label class="field"><span>' + esc(t('field.provider')) + '</span><select id="gfProvider">' +
+      providers.map(function (x) {
+        return '<option value="' + x.id + '"' + (x.id === sel ? ' selected' : '') + '>' + esc(providerLabel(x)) + '</option>';
+      }).join('') + '</select></label>' +
+      '<div id="gfHkWarn"></div>' +
+      '<label class="field"><span>' + esc(t('agent.rolePick')) + '</span><select id="gfRole">' +
+      Core.KEY_ROLES.map(function (r) {
+        return '<option value="' + esc(r) + '"' + (r === pastePrefill.role ? ' selected' : '') + '>' + esc(roleLabel(r)) + '</option>';
+      }).join('') + '</select></label>' +
+      '<label class="field"><span>' + esc(t('field.keyName')) + '</span>' +
+      '<input id="gfName" placeholder="' + esc(providerLabel(pr)) + '"></label>' +
+      '<details' + (advanced() ? ' open' : '') + '><summary>' + esc(t('agent.advancedManual')) + '</summary>' +
+      '<label class="field"><span>' + esc(t('field.baseUrl')) + '</span><input id="gfBase" value="' + esc(pr.baseUrl) + '"></label>' +
+      '<label class="field"><span>' + esc(t('field.chatModel')) + '</span><input id="gfChatModel" value="' + esc(pr.chatModel) + '"></label>' +
+      '<label class="field"><span>' + esc(t('field.imageModel')) + '</span><input id="gfImageModel" value="' + esc(pr.imageModel) + '"></label></details>' +
+      '<label class="field"><span><input type="checkbox" id="gfRemember" style="width:auto"> ' + esc(t('field.remember')) + '</span></label>' +
+      '<div class="btnrow"><button type="button" class="btn" id="gfTest">🧪 ' + esc(t('agent.testFirst')) + '</button>' +
+      '<button type="button" class="btn primary" id="gfSave">' + esc(t('agent.saveKey')) + '</button></div>' +
+      '<p class="muted small">' + esc(t('keys.costWarn')) + '</p>' +
+      '<p id="gfMsg" class="muted" aria-live="polite"></p></div>';
+  }
+  function gfEntry() {
+    var pr = Core.providerById($('#gfProvider').value);
+    return {
+      id: Core.uid('key'),
+      name: $('#gfName').value.trim() || (pr ? providerLabel(pr) : 'AI Key'),
+      role: $('#gfRole').value, provider: $('#gfProvider').value,
+      baseUrl: $('#gfBase').value.trim(), chatModel: $('#gfChatModel').value.trim(),
+      imageModel: $('#gfImageModel').value.trim(), model: $('#gfChatModel').value.trim(),
+      key: $('#gfKey').value.trim(), remember: $('#gfRemember').checked, enabled: true
+    };
+  }
+  function gfFillProvider(providerId) {
+    var pr = Core.providerById(providerId);
+    if (!pr) return;
+    $('#gfProvider').value = providerId;
+    $('#gfBase').value = pr.baseUrl;
+    $('#gfChatModel').value = pr.chatModel;
+    $('#gfImageModel').value = pr.imageModel;
+    if (!$('#gfName').value.trim()) $('#gfName').placeholder = providerLabel(pr);
+    $('#gfHkWarn').innerHTML = pr.hkUnsupported
+      ? '<div class="notice warnbox">' + esc(t('agent.hkUnsupported')) + '</div>' : '';
+  }
+  function bindPasteForm(onSaved) {
+    var keyInput = $('#gfKey');
+    if (!keyInput) return;
+    gfFillProvider($('#gfProvider').value);
+    keyInput.addEventListener('input', function () {
+      var det = Core.detectProvider(keyInput.value);
+      var box = $('#gfDetect');
+      if (det.confidence === 'high' && det.providerId) {
+        gfFillProvider(det.providerId);
+        box.innerHTML = '🔍 ' + esc(t('agent.detected')) + ' <strong>' +
+          esc(providerLabel(Core.providerById(det.providerId))) + '</strong>';
+      } else if (det.confidence === 'low') {
+        box.innerHTML = '🔍 ' + esc(t('agent.detectLow')) + '<div class="btnrow">' +
+          det.candidates.map(function (id) {
+            return '<button type="button" class="chip" data-detect-pick="' + id + '">' +
+              esc(providerLabel(Core.providerById(id))) + '</button>';
+          }).join('') + '</div>';
+        $$('[data-detect-pick]').forEach(function (b) {
+          b.addEventListener('click', function () {
+            gfFillProvider(b.dataset.detectPick);
+            box.innerHTML = '🔍 ' + esc(t('agent.detected')) + ' <strong>' +
+              esc(providerLabel(Core.providerById(b.dataset.detectPick))) + '</strong>';
+          });
+        });
+      } else if (keyInput.value.trim().length >= 8) {
+        box.textContent = '🔍 ' + t('agent.detectUnknown');
+      } else box.textContent = '';
+    });
+    $('#gfProvider').addEventListener('change', function () { gfFillProvider(this.value); });
+    $('#gfTest').addEventListener('click', function () {
+      var entry = gfEntry();
+      var msg = $('#gfMsg');
+      if (!entry.key || entry.key.length < 8) { msg.textContent = t('agent.pasteTitle') + '…'; return; }
+      if (!confirm(t('keys.costWarn'))) return;
+      msg.textContent = t('agent.testing');
+      testKeyConnection(entry).then(function (res) {
+        if (res.ok === null) msg.textContent = t('agent.testNoPath');
+        else if (res.ok) msg.textContent = t('agent.testOk');
+        else msg.textContent = t('agent.testFail') + (res.status ? ' (HTTP ' + res.status + ')' : '');
+      });
+    });
+    $('#gfSave').addEventListener('click', function () {
+      var entry = gfEntry();
+      var errors = Core.validateKeyEntry(entry, keys);
+      if (errors.length) { $('#gfMsg').textContent = errors.join('；'); return; }
+      keys.push(entry); saveKeys();
+      toast(t('agent.savedKey'));
+      if (onSaved) onSaved(entry); else render();
+    });
+  }
+
+  /* Agent finder wizard state */
+  var guide = null;
+  function startAgentGuide(opts) {
+    opts = opts || {};
+    if (isChild()) { toast(t('child.hidden')); return; }
+    guide = {
+      step: opts.purpose ? 1 : 0, phase: 'questions',
+      answers: { purpose: opts.purpose || '', budget: '', region: '', tech: '', privacy: '' },
+      role: opts.role || '', providerId: '', checked: {}, returnTo: opts.returnTo || 'keys'
+    };
+    view = 'agent'; render();
+  }
+  function agentOptionLabel(qid, opt) {
+    if (qid === 'tech' && opt === 'pro') return t('agent.opt.proTech');
+    return t('agent.opt.' + opt);
+  }
+  function viewAgent() {
+    if (isChild()) return '<h1>🧭 ' + esc(t('agent.title')) + '</h1><div class="notice warnbox">' + esc(t('child.hidden')) + '</div>';
+    if (!guide) guide = { step: 0, phase: 'questions', answers: {}, role: '', providerId: '', checked: {}, returnTo: 'keys' };
+    var head = '<h1>🧭 ' + esc(t('agent.title')) + '</h1>';
+    if (settings.ageMode === 'teen') head += '<div class="notice warnbox">' + esc(t('agent.teenWarn')) + '</div>';
+    if (guide.phase === 'questions') {
+      var q = Core.AGENT_QUESTIONS[guide.step];
+      return head + '<div class="card"><p class="muted">' + esc(t('agent.intro')) + '</p>' +
+        '<div class="progress" aria-hidden="true"><i style="width:' +
+        Math.round((guide.step + 1) / Core.AGENT_QUESTIONS.length * 100) + '%"></i></div>' +
+        '<h2>' + esc(t('agent.q.' + q.id)) + ' <span class="muted small">(' + (guide.step + 1) + '/' +
+        Core.AGENT_QUESTIONS.length + ')</span></h2>' +
+        '<div class="grid cols2">' + q.options.map(function (opt) {
+          return '<button type="button" class="bigcard" data-agent-opt="' + opt + '" aria-pressed="' +
+            (guide.answers[q.id] === opt) + '"><span class="t">' + esc(agentOptionLabel(q.id, opt)) + '</span></button>';
+        }).join('') + '</div>' +
+        '<div class="btnrow">' +
+        (guide.step > 0 ? '<button type="button" class="btn" id="agentBack">← ' + esc(t('common.back')) + '</button>' : '') +
+        '<button type="button" class="btn" id="agentRead">🔊 ' + esc(t('common.read')) + '</button>' +
+        '<button type="button" class="btn" id="agentSkip">' + esc(t('common.skip')) + '</button>' +
+        '<button type="button" class="btn" id="agentExit">' + esc(t('agent.backToKeys')) + '</button></div></div>';
+    }
+    if (guide.phase === 'results') {
+      var recs = Core.recommendAgents(guide.answers);
+      return head + '<div class="card"><h2>' + esc(t('agent.results')) + '</h2>' +
+        '<p class="muted">' + esc(t('agent.resultsNote')) + '</p></div>' +
+        recs.map(function (rec) {
+          var pr = Core.providerById(rec.providerId);
+          return '<div class="card agentcard"><h2>' + esc(providerLabel(pr)) + '</h2>' +
+            '<p><strong>' + esc(t('agent.why')) + '：</strong>' +
+            rec.reasons.map(function (r) { return esc(t('agent.reason.' + r)); }).join('；') + '</p>' +
+            '<dl class="kv"><dt>' + esc(t('agent.roles')) + '</dt><dd>' +
+            pr.roles.map(roleLabel).map(esc).join('、') + '</dd>' +
+            '<dt>' + esc(t('agent.pricing')) + '</dt><dd>' + esc(t('agent.pricing.' + pr.pricing)) + '</dd>' +
+            '<dt>' + esc(t('agent.difficulty')) + '</dt><dd>' + esc(t('agent.diff' + pr.difficulty)) + '</dd>' +
+            '<dt>' + esc(t('agent.card')) + '</dt><dd>' + esc(t('agent.card.' + pr.card)) + '</dd></dl>' +
+            (pr.hkUnsupported ? '<div class="notice warnbox">' + esc(t('agent.hkUnsupported')) + '</div>' : '') +
+            '<div class="btnrow">' +
+            (pr.id === 'local'
+              ? '<button type="button" class="btn primary" id="agentUseLocal">' + esc(t('agent.useLocal')) + '</button>'
+              : '<button type="button" class="btn primary" data-agent-apply="' + pr.id + '">' + esc(t('agent.apply')) + '</button>' +
+                (pr.signupUrl ? '<a class="btn" href="' + esc(pr.signupUrl) + '" target="_blank" rel="noopener noreferrer">' +
+                  esc(t('agent.official')) + '</a>' : '')) +
+            '</div></div>';
+        }).join('') +
+        '<div class="btnrow"><button type="button" class="btn" id="agentRestart">↺ ' + esc(t('agent.restart')) + '</button>' +
+        '<button type="button" class="btn" id="agentExit">' + esc(t('agent.backToKeys')) + '</button></div>';
+    }
+    if (guide.phase === 'signup') {
+      var pr2 = Core.providerById(guide.providerId);
+      var steps = Core.signupSteps(guide.providerId);
+      return head + '<div class="card"><h2>' + esc(t('agent.signupTitle')) + '：' + esc(providerLabel(pr2)) + '</h2>' +
+        '<div class="notice warnbox">' + esc(t('agent.safety')) + '</div>' +
+        '<ol class="checklist">' + steps.map(function (step, i) {
+          return '<li><label><input type="checkbox" data-signup-step="' + step + '" ' +
+            (guide.checked[step] ? 'checked' : '') + '> <span>' + esc(t('agent.step.' + step)) + '</span></label></li>';
+        }).join('') + '</ol>' +
+        '<div class="btnrow">' +
+        (pr2.signupUrl ? '<a class="btn" href="' + esc(pr2.signupUrl) + '" target="_blank" rel="noopener noreferrer">' +
+          esc(t('agent.official')) + '</a>' : '') +
+        (pr2.keysUrl && pr2.keysUrl !== pr2.signupUrl
+          ? '<a class="btn" href="' + esc(pr2.keysUrl) + '" target="_blank" rel="noopener noreferrer">API Keys ↗</a>' : '') +
+        '<button type="button" class="btn" id="agentReadSteps">🔊 ' + esc(t('common.read')) + '</button></div>' +
+        '<div class="btnrow"><button type="button" class="btn" id="agentBackResults">← ' + esc(t('common.back')) + '</button>' +
+        '<button type="button" class="btn primary" id="agentGotKey">' + esc(t('agent.gotKey')) + '</button></div></div>';
+    }
+    if (guide.phase === 'paste') {
+      return head + pasteFormHtml() +
+        '<div class="btnrow"><button type="button" class="btn" id="agentBackSignup">← ' + esc(t('common.back')) + '</button></div>';
+    }
+    /* done */
+    return head + '<div class="card"><h2>🎉 ' + esc(t('agent.savedKey')) + '</h2>' +
+      '<p class="muted">' + esc(t('keys.security')) + '</p>' +
+      '<div class="btnrow"><button type="button" class="btn primary" id="agentDoneKeys">' + esc(t('agent.backToKeys')) + '</button>' +
+      (guide.returnTo === 'wizard'
+        ? '<button type="button" class="btn warm" id="agentDoneWizard">' + esc(t('common.keep')) + ' →</button>' : '') +
+      '</div></div>' + coverageHtml();
+  }
+  function bindAgent() {
+    if (!guide || isChild()) return;
+    $$('[data-agent-opt]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var q = Core.AGENT_QUESTIONS[guide.step];
+        guide.answers[q.id] = b.dataset.agentOpt;
+        if (q.id === 'purpose') guide.role = Core.PURPOSE_ROLE[b.dataset.agentOpt] || '通用';
+        guide.step++;
+        if (guide.step >= Core.AGENT_QUESTIONS.length) guide.phase = 'results';
+        render();
+      });
+    });
+    var back = $('#agentBack');
+    if (back) back.addEventListener('click', function () { guide.step--; render(); });
+    var skip = $('#agentSkip');
+    if (skip) skip.addEventListener('click', function () {
+      guide.step++;
+      if (guide.step >= Core.AGENT_QUESTIONS.length) guide.phase = 'results';
+      render();
+    });
+    var read = $('#agentRead');
+    if (read) read.addEventListener('click', function () {
+      var q = Core.AGENT_QUESTIONS[guide.step];
+      speak(t('agent.q.' + q.id) + '。' + q.options.map(function (o) { return agentOptionLabel(q.id, o); }).join('、'));
+    });
+    var exit = $('#agentExit');
+    if (exit) exit.addEventListener('click', function () {
+      view = guide.returnTo === 'wizard' && wiz ? 'wizard' : 'keys'; render();
+    });
+    var restart = $('#agentRestart');
+    if (restart) restart.addEventListener('click', function () {
+      startAgentGuide({ returnTo: guide.returnTo });
+    });
+    var useLocal = $('#agentUseLocal');
+    if (useLocal) useLocal.addEventListener('click', function () {
+      toast(t('agent.useLocal'));
+      view = guide.returnTo === 'wizard' && wiz ? 'wizard' : 'keys'; render();
+    });
+    $$('[data-agent-apply]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        guide.providerId = b.dataset.agentApply;
+        guide.checked = {};
+        guide.phase = 'signup'; render();
+      });
+    });
+    $$('[data-signup-step]').forEach(function (c) {
+      c.addEventListener('change', function () { guide.checked[c.dataset.signupStep] = c.checked; });
+    });
+    var readSteps = $('#agentReadSteps');
+    if (readSteps) readSteps.addEventListener('click', function () {
+      speak(Core.signupSteps(guide.providerId).map(function (s) { return t('agent.step.' + s); }).join('。'));
+    });
+    var backResults = $('#agentBackResults');
+    if (backResults) backResults.addEventListener('click', function () { guide.phase = 'results'; render(); });
+    var gotKey = $('#agentGotKey');
+    if (gotKey) gotKey.addEventListener('click', function () {
+      pastePrefill = { providerId: guide.providerId, role: guide.role || '通用' };
+      guide.phase = 'paste'; render();
+    });
+    var backSignup = $('#agentBackSignup');
+    if (backSignup) backSignup.addEventListener('click', function () { guide.phase = 'signup'; render(); });
+    if (guide.phase === 'paste') bindPasteForm(function () { guide.phase = 'done'; render(); });
+    if (guide.phase === 'done') bindCoverage();
+    var doneKeys = $('#agentDoneKeys');
+    if (doneKeys) doneKeys.addEventListener('click', function () { view = 'keys'; render(); });
+    var doneWizard = $('#agentDoneWizard');
+    if (doneWizard) doneWizard.addEventListener('click', function () { view = wiz ? 'wizard' : 'keys'; render(); });
+  }
+
   /* ---------- keys ---------- */
   function viewKeys() {
     if (isChild()) return '<h1>🔑 ' + esc(t('keys.title')) + '</h1><div class="notice warnbox">' + esc(t('child.hidden')) + '</div>';
     return '<h1>🔑 ' + esc(t('keys.title')) + '</h1><div class="notice">' + esc(t('keys.security')) + '</div>' +
-      '<div class="card"><h2>' + esc(t('keys.add')) + '（' + keys.length + '/' + Core.MAX_KEYS + '）</h2>' +
-      '<label class="field"><span>名稱</span><input id="kName" placeholder="例如：我嘅 OpenAI"></label>' +
-      '<label class="field"><span>角色</span><select id="kRole">' + Core.KEY_ROLES.map(function (r) { return '<option>' + esc(r) + '</option>'; }).join('') + '</select></label>' +
-      '<label class="field"><span>供應商</span><select id="kProvider">' + Core.PROVIDERS.map(function (pr) {
-        return '<option value="' + pr.id + '">' + esc(pr.label) + '</option>'; }).join('') + '</select></label>' +
-      '<label class="field"><span>Base URL</span><input id="kBase" value="https://api.openai.com/v1"></label>' +
-      '<label class="field"><span>文字模型</span><input id="kChatModel" value="gpt-4o-mini"></label>' +
-      '<label class="field"><span>生圖模型</span><input id="kImageModel" value="gpt-image-1"></label>' +
-      '<label class="field"><span>API Key</span><input id="kKey" type="password" autocomplete="off" placeholder="貼上你嘅 Key（只存瀏覽器）"></label>' +
-      '<label class="field"><span><input type="checkbox" id="kRemember" style="width:auto"> 記住喺呢部裝置（非加密，共用電腦唔好勾）</span></label>' +
+      '<div class="card agentcard"><h2>🧭 ' + esc(t('agent.title')) + '</h2>' +
+      '<p class="muted">' + esc(t('agent.intro')) + '</p>' +
+      '<p class="muted">' + esc(t('keys.noKeyYet')) + '</p>' +
+      '<div class="btnrow"><button type="button" class="btn primary" id="startAgentGuide">' +
+      esc(t('agent.start')) + '</button></div></div>' +
+      coverageHtml() +
+      pasteFormHtml() +
+      '<details class="card"><summary>' + esc(t('agent.advancedManual')) + '</summary>' +
+      '<h2>' + esc(t('keys.add')) + '（' + keys.length + '/' + Core.MAX_KEYS + '）</h2>' +
+      '<label class="field"><span>' + esc(t('field.keyName')) + '</span><input id="kName" placeholder="OpenAI"></label>' +
+      '<label class="field"><span>' + esc(t('field.keyRole')) + '</span><select id="kRole">' +
+      Core.KEY_ROLES.map(function (r) { return '<option value="' + esc(r) + '">' + esc(roleLabel(r)) + '</option>'; }).join('') + '</select></label>' +
+      '<label class="field"><span>' + esc(t('field.provider')) + '</span><select id="kProvider">' +
+      Core.PROVIDERS.filter(function (pr) { return pr.id !== 'local'; }).map(function (pr) {
+        return '<option value="' + pr.id + '">' + esc(providerLabel(pr)) + '</option>'; }).join('') + '</select></label>' +
+      '<label class="field"><span>' + esc(t('field.baseUrl')) + '</span><input id="kBase" value="https://api.openai.com/v1"></label>' +
+      '<label class="field"><span>' + esc(t('field.chatModel')) + '</span><input id="kChatModel" value="gpt-4o-mini"></label>' +
+      '<label class="field"><span>' + esc(t('field.imageModel')) + '</span><input id="kImageModel" value="gpt-image-1"></label>' +
+      '<label class="field"><span>API Key</span><input id="kKey" type="password" autocomplete="off" placeholder="sk-…"></label>' +
+      '<label class="field"><span><input type="checkbox" id="kRemember" style="width:auto"> ' + esc(t('field.remember')) + '</span></label>' +
       '<div class="btnrow"><button type="button" class="btn primary" id="kAdd">' + esc(t('keys.add')) + '</button></div>' +
-      '<p id="kMsg" class="muted"></p></div>' +
+      '<p id="kMsg" class="muted"></p></details>' +
       keys.map(function (k, i) {
-        return '<div class="card"><strong>' + esc(k.name) + '</strong> <span class="muted">' + esc(k.role) + '｜' + esc(Core.maskKey(k.key)) +
-          '｜' + (k.remember ? '記住喺裝置' : '只存今次工作階段') + '</span>' +
+        return '<div class="card"><strong>' + esc(k.name) + '</strong> <span class="muted">' + esc(roleLabel(k.role)) + '｜' + esc(Core.maskKey(k.key)) +
+          '｜' + (k.remember ? '🔒' : '⏳') + '</span>' +
           '<div class="btnrow"><button type="button" class="btn" data-test-key="' + i + '">' + esc(t('keys.test')) + '</button>' +
           '<button type="button" class="btn danger" data-del-key="' + i + '">' + esc(t('common.delete')) + '</button></div>' +
           '<p class="muted" data-key-msg="' + i + '"></p></div>';
@@ -1108,9 +1456,14 @@
       (keys.length ? '<div class="btnrow"><button type="button" class="btn danger" id="kDeleteAll">' + esc(t('keys.deleteAll')) + '</button></div>' : '');
   }
   function bindKeys() {
+    if (isChild()) return;
+    var start = $('#startAgentGuide');
+    if (start) start.addEventListener('click', function () { startAgentGuide({ returnTo: 'keys' }); });
+    bindCoverage();
+    bindPasteForm(null);
     var prov = $('#kProvider');
     if (prov) prov.addEventListener('change', function () {
-      var pr = Core.PROVIDERS.filter(function (x) { return x.id === prov.value; })[0];
+      var pr = Core.providerById(prov.value);
       $('#kBase').value = pr.baseUrl; $('#kChatModel').value = pr.chatModel; $('#kImageModel').value = pr.imageModel;
     });
     var add = $('#kAdd');
@@ -1124,7 +1477,7 @@
       };
       var errors = Core.validateKeyEntry(entry, keys);
       if (errors.length) { $('#kMsg').textContent = errors.join('；'); return; }
-      keys.push(entry); saveKeys(); render(); toast('Key 已加入（只存瀏覽器）');
+      keys.push(entry); saveKeys(); render(); toast(t('agent.savedKey'));
     });
     $$('[data-del-key]').forEach(function (b) { b.addEventListener('click', function () {
       keys.splice(Number(b.dataset.delKey), 1); saveKeys(); render();
@@ -1133,15 +1486,17 @@
       var k = keys[Number(b.dataset.testKey)];
       var msg = document.querySelector('[data-key-msg="' + b.dataset.testKey + '"]');
       if (!confirm(t('keys.costWarn'))) return;
-      msg.textContent = '測試中…';
-      fetch(k.baseUrl.replace(/\/$/, '') + '/models', { headers: { 'Authorization': 'Bearer ' + k.key } })
-        .then(function (r) { msg.textContent = r.ok ? '✅ 連線成功' : '❌ 連線失敗 HTTP ' + r.status + '（檢查 Key、地區同供應商條款）'; })
-        .catch(function () { msg.textContent = '❌ ' + t('error.aiFailed'); });
+      msg.textContent = t('agent.testing');
+      testKeyConnection(k).then(function (res) {
+        if (res.ok === null) msg.textContent = t('agent.testNoPath');
+        else if (res.ok) msg.textContent = t('agent.testOk');
+        else msg.textContent = t('agent.testFail') + (res.status ? ' (HTTP ' + res.status + ')' : '');
+      });
     }); });
     var da = $('#kDeleteAll');
     if (da) da.addEventListener('click', function () {
-      if (!confirm('真係刪除全部 Key？')) return;
-      keys = []; saveKeys(); render(); toast('全部 Key 已刪除');
+      if (!confirm(t('common.confirmDelete'))) return;
+      keys = []; saveKeys(); render(); toast(t('keys.deleteAll'));
     });
   }
 
@@ -1150,7 +1505,7 @@
     return '<h1>⚙️ ' + esc(t('nav.settings')) + '</h1><div class="card">' +
       '<label class="field"><span>' + esc(t('settings.language')) + '</span><select id="setLang">' +
       I18n.LANGS.map(function (l) { return '<option value="' + l.id + '"' + (I18n.getLang() === l.id ? ' selected' : '') + '>' + esc(l.label) + '</option>'; }).join('') + '</select></label>' +
-      '<label class="field"><span>邊個用</span><select id="setAge">' + Core.AGE_MODES.map(function (a) {
+      '<label class="field"><span>' + esc(t('field.whoUses')) + '</span><select id="setAge">' + Core.AGE_MODES.map(function (a) {
         return '<option value="' + a.id + '"' + (settings.ageMode === a.id ? ' selected' : '') + '>' + esc(a.label) + '</option>'; }).join('') + '</select></label>' +
       '<label class="field"><span>' + esc(t('settings.font')) + '</span><select id="setFont">' +
       [[1, '標準'], [2, '大'], [3, '特大']].map(function (f) {

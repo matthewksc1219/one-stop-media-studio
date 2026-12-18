@@ -109,6 +109,78 @@ test('missing guidance prompts', () => {
 });
 test('cost estimate', () => { assert.strictEqual(Core.estimateCost(4, 0.5), 2); });
 
+
+console.log('AI agent guide');
+test('recommend: free + HK + script beginner, never Gemini', () => {
+  const recs = Core.recommendAgents({ purpose: 'script', budget: 'free', region: 'hk', tech: 'beginner', privacy: 'normal' });
+  assert.ok(recs.length >= 1 && recs.length <= 3);
+  assert.ok(!recs.some(r => r.providerId === 'gemini'), 'Gemini must not be recommended to HK users');
+  assert.ok(['groq', 'openrouter', 'local'].includes(recs[0].providerId), recs[0].providerId);
+  assert.ok(recs.every(r => r.reasons.length));
+});
+test('recommend: no-card excludes card-required providers', () => {
+  const recs = Core.recommendAgents({ purpose: 'image', budget: 'low', region: 'nocard', tech: 'some', privacy: 'normal' });
+  recs.forEach(r => assert.notStrictEqual(Core.providerById(r.providerId).card, 'yes', r.providerId));
+});
+test('recommend: mainland image prefers mainland platforms', () => {
+  const recs = Core.recommendAgents({ purpose: 'image', budget: 'low', region: 'mainland', tech: 'some', privacy: 'normal' });
+  assert.ok(['siliconflow', 'dashscope', 'zhipu'].includes(recs[0].providerId), recs[0].providerId);
+});
+test('recommend: voice and pro video', () => {
+  const voice = Core.recommendAgents({ purpose: 'voice', budget: 'low', region: 'intl', tech: 'some', privacy: 'normal' });
+  assert.ok(voice.some(r => r.providerId === 'elevenlabs'));
+  const video = Core.recommendAgents({ purpose: 'video', budget: 'pro', region: 'intl', tech: 'pro', privacy: 'normal' });
+  assert.ok(video.every(r => Core.providerById(r.providerId).purposes.includes('video')));
+});
+test('recommend: privacy-first puts local engine first', () => {
+  const recs = Core.recommendAgents({ purpose: 'all', budget: 'free', region: 'hk', tech: 'beginner', privacy: 'local' });
+  assert.strictEqual(recs[0].providerId, 'local');
+});
+test('detect provider from key prefix', () => {
+  assert.strictEqual(Core.detectProvider('sk-or-v1-abcdef').providerId, 'openrouter');
+  assert.strictEqual(Core.detectProvider('gsk_abcdef').providerId, 'groq');
+  assert.strictEqual(Core.detectProvider('r8_abcdef').providerId, 'replicate');
+  assert.strictEqual(Core.detectProvider('AIzaSyabcdef').providerId, 'gemini');
+  assert.strictEqual(Core.detectProvider('sk-proj-abcdef').providerId, 'openai');
+  const low = Core.detectProvider('sk-abcdef123456');
+  assert.strictEqual(low.confidence, 'low');
+  assert.ok(low.candidates.length > 1 && low.providerId === null);
+  assert.strictEqual(Core.detectProvider('hello').confidence, 'unknown');
+  assert.strictEqual(Core.detectProvider('').confidence, 'unknown');
+});
+test('role coverage direct / via-general / missing', () => {
+  let cov = Core.roleCoverage([{ role: '編劇', name: 'A' }]);
+  assert.strictEqual(cov.find(c => c.role === '編劇').status, 'direct');
+  assert.strictEqual(cov.find(c => c.role === '影片').status, 'missing');
+  cov = Core.roleCoverage([{ role: '通用', name: 'G' }]);
+  assert.ok(cov.every(c => c.status === 'via-general'));
+  cov = Core.roleCoverage([{ role: '通用', name: 'G', enabled: false }]);
+  assert.ok(cov.every(c => c.status === 'missing'));
+  assert.strictEqual(cov.length, 7);
+});
+test('signup steps include safety-relevant stages', () => {
+  assert.ok(Core.signupSteps('openai').includes('payment'));
+  assert.ok(Core.signupSteps('kling').includes('keyPair'));
+  assert.ok(Core.signupSteps('groq').includes('pasteBack'));
+});
+test('provider links are official domains only', () => {
+  const allowed = ['platform.openai.com', 'openrouter.ai', 'console.groq.com', 'platform.deepseek.com',
+    'dashscope.console.aliyun.com', 'cloud.siliconflow.cn', 'platform.moonshot.cn', 'open.bigmodel.cn',
+    'replicate.com', 'fal.ai', 'elevenlabs.io', 'klingai.com', 'runwayml.com', 'dev.runwayml.com',
+    'aistudio.google.com'];
+  Core.PROVIDERS.forEach(pr => {
+    [pr.signupUrl, pr.keysUrl].forEach(u => {
+      if (!u) return;
+      const host = new URL(u).hostname;
+      assert.ok(allowed.includes(host), pr.id + ' -> ' + host);
+      assert.ok(u.startsWith('https://'), u);
+    });
+    if (pr.baseUrl) assert.ok(pr.baseUrl.startsWith('https://'), pr.id);
+  });
+  assert.strictEqual(Core.providerById('gemini').hkUnsupported, true);
+});
+test('version is 1.1.0', () => assert.strictEqual(Core.VERSION, '1.1.0'));
+
 console.log('i18n completeness');
 test('all UI strings have zh-Hant / zh-Hans / en', () => {
   const missing = [];
@@ -118,7 +190,7 @@ test('all UI strings have zh-Hant / zh-Hans / en', () => {
     });
   });
   assert.strictEqual(missing.length, 0, 'missing: ' + missing.join(', '));
-  assert.ok(Object.keys(I18n.STRINGS).length >= 60);
+  assert.ok(Object.keys(I18n.STRINGS).length >= 200);
 });
 test('language switch + fallback', () => {
   I18n.setLang('en'); assert.strictEqual(I18n.t('common.next'), 'Next');
@@ -148,6 +220,14 @@ test('pages workflow is manual-only', () => {
 test('manifest valid JSON', () => {
   const m = JSON.parse(fs.readFileSync(path.join(root, 'manifest.webmanifest'), 'utf8'));
   assert.ok(m.name && m.start_url && m.icons.length);
+});
+
+test('agent guide wired into UI with child guard', () => {
+  const app = fs.readFileSync(path.join(root, 'js/app.js'), 'utf8');
+  ['startAgentGuide', 'viewAgent', 'bindPasteForm', 'roleCoverage', 'detectProvider', 'testKeyConnection'].forEach(fn =>
+    assert.ok(app.includes(fn), fn));
+  assert.ok(app.includes("view === 'agent'"), 'agent view routed');
+  assert.ok(app.includes('wizAgentGuide'), 'wizard key step entry');
 });
 
 console.log('Secret scan');
