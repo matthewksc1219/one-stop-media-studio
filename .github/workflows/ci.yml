@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Syntax check
+        run: |
+          for f in js/*.js sw.js tests/*.js; do node --check "$f"; done
+      - name: Automated tests (core, i18n, integrity, secret scan)
+        run: |
+          node tests/run-tests.js
+          node tests/smoke-dom.js
+      - name: Automation pipeline dry check
+        run: python3 scripts/automate.py --check-only
