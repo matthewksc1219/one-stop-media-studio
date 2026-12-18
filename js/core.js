@@ -1,0 +1,427 @@
+/* One-Stop Media Studio — core logic (no DOM, testable in Node & browser) */
+(function (global) {
+  'use strict';
+  var VERSION = '1.0.0';
+  var MAX_KEYS = 10;
+
+  function uid(p) { return (p || 'id') + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8); }
+  function clamp(n, a, b) { return Math.max(a, Math.min(b, n)); }
+  function hashSeed(str) { var h = 2166136261; str = String(str || ''); for (var i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+  function rng(seed) { var s = (typeof seed === 'number' ? seed : hashSeed(seed)) || 1; return function () { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; }
+  function pick(rand, arr) { return arr[Math.floor(rand() * arr.length) % arr.length]; }
+
+  var AGE_MODES = [
+    { id: 'child', label: '小朋友（家長／教師陪同）', desc: '圖多字少、朗讀每一步、適齡範本，收起 API Key 同外部連結。' },
+    { id: 'teen', label: '青少年', desc: '創作、校園、興趣範本，加私隱同版權提示。' },
+    { id: 'adult', label: '成年人', desc: '一般／進階雙模式全開，工作、宣傳、教學都得。' },
+    { id: 'elder', label: '長者', desc: '特大字、超大掣、高對比，語音講一句就得，唔使打字。' }
+  ];
+  var OUTPUT_TYPES = [
+    { id: 'image', label: '只出圖片', icon: '🖼️', desc: '主圖、海報、社交帖、封面、故事圖卡，唔使行影片步驟。' },
+    { id: 'video', label: '製作影片', icon: '🎬', desc: '由劇本、分鏡、畫面到成片，一步一步嚟。' },
+    { id: 'both', label: '圖片加影片', icon: '🖼️🎬', desc: '出片之餘，同時出封面同逐鏡圖。' }
+  ];
+  var STYLES = [
+    { id: 'warm', label: '溫暖故事', palette: ['#f7c873', '#e8845f', '#7fb069', '#38618c'], mood: 'warm, gentle, hopeful' },
+    { id: 'social', label: '活力社交', palette: ['#ff5d8f', '#ffb703', '#00b4d8', '#3a0ca3'], mood: 'bright, energetic, pop' },
+    { id: 'teach', label: '教學清晰', palette: ['#90e0ef', '#ffffff', '#0077b6', '#ffb703'], mood: 'clean, clear, friendly educational' },
+    { id: 'film', label: '電影感', palette: ['#22223b', '#4a4e69', '#c9ada7', '#f2e9e4'], mood: 'cinematic, dramatic lighting, film still' },
+    { id: 'anime', label: '日系動漫電影', palette: ['#a8dadc', '#f1faee', '#e63946', '#457b9d'], mood: 'Japanese anime film style, clean line art, cel shading with soft gradients, adult proportions, not chibi' },
+    { id: 'cute', label: '可愛動畫', palette: ['#ffd6e0', '#c1f0f6', '#fff3b0', '#b8f1cc'], mood: 'cute cartoon, soft shapes, cheerful' },
+    { id: 'retro', label: '懷舊回憶', palette: ['#e9d8a6', '#ca6702', '#9b2226', '#005f73'], mood: 'nostalgic, warm film grain, memory' },
+    { id: 'nature', label: '自然清新', palette: ['#d8f3dc', '#74c69d', '#1b4332', '#f4f1de'], mood: 'fresh nature, calm, daylight' }
+  ];
+  var PURPOSES = ['社交短片', '廣告宣傳', '教學講解', '故事動畫', '基督教動畫', '產品演示', '資訊影片', '家庭回憶', '社區／教會活動', '其他'];
+  var ASPECTS = [
+    { id: '9:16', w: 720, h: 1280, label: '直度 9:16（手機短片）' },
+    { id: '16:9', w: 1280, h: 720, label: '橫度 16:9（YouTube／電視）' },
+    { id: '1:1', w: 1080, h: 1080, label: '正方形 1:1（社交帖）' },
+    { id: '4:5', w: 1080, h: 1350, label: '直度 4:5（社交帖）' },
+    { id: 'a4', w: 1240, h: 1754, label: 'A4 直度（海報／列印）' }
+  ];
+  var IMAGE_USES = [
+    { id: 'main', label: '一張主圖', count: 1 }, { id: 'poster', label: '海報', count: 1 },
+    { id: 'social', label: '社交帖圖', count: 1 }, { id: 'cover', label: '封面／縮圖', count: 1 },
+    { id: 'storycards', label: '故事圖卡（一組）', count: 4 }, { id: 'carousel', label: '社交輪播（一組）', count: 5 },
+    { id: 'teaching', label: '教學圖卡（一組）', count: 4 }, { id: 'character', label: '角色設定圖', count: 1 },
+    { id: 'comic', label: '漫畫分格（一組）', count: 4 }, { id: 'greeting', label: '賀卡／回憶卡', count: 1 },
+    { id: 'coloring', label: '填色圖', count: 1 }
+  ];
+  var KEY_ROLES = ['創意教練', '編劇', '分鏡', '畫面生成', '影片', '旁白', '審核', '通用'];
+  var PROVIDERS = [
+    { id: 'openai', label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', chatModel: 'gpt-4o-mini', imageModel: 'gpt-image-1' },
+    { id: 'openrouter', label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', chatModel: 'openai/gpt-4o-mini', imageModel: '' },
+    { id: 'groq', label: 'Groq', baseUrl: 'https://api.groq.com/openai/v1', chatModel: 'llama-3.3-70b-versatile', imageModel: '' },
+    { id: 'deepseek', label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', chatModel: 'deepseek-chat', imageModel: '' },
+    { id: 'custom', label: '自訂（OpenAI 相容）', baseUrl: '', chatModel: '', imageModel: '' }
+  ];
+
+  var INSPIRATION = {
+    '題材': ['一次意想不到嘅相遇', '守護一個秘密', '第一次嘗試新事物', '搵返失落嘅嘢', '幫助陌生人', '跨越一個挑戰', '一個承諾', '回到舊地方'],
+    '角色': ['好奇嘅小探險家', '溫柔嘅婆婆', '怕醜但勇敢嘅少年', '一隻識講嘢嘅貓', '退休老師', '新嚟嘅鄰居', '小小發明家', '街坊雜貨店老闆'],
+    '地點': ['清晨嘅海邊', '舊式茶餐廳', '山頂日落', '雨後嘅街道', '圖書館角落', '天台花園', '渡輪上', '鄉村小路'],
+    '物件': ['一封未寄出嘅信', '一把舊鎖匙', '一盞小燈', '一張舊相', '一粒種子', '一隻紙船', '一個音樂盒', '一條紅圍巾'],
+    '情緒': ['溫暖', '期待', '釋懷', '驚喜', '勇氣', '思念', '歡笑', '平靜'],
+    '轉折': ['原來答案一直喺身邊', '敵人變朋友', '失敗之後發現新路', '秘密揭曉', '時間倒流一日', '角色交換身份', '最後一刻趕到', '夢醒之後成真']
+  };
+  var GUIDED_QUESTIONS = [
+    { id: 'hero', q: '主角係邊個？', hint: '可以係人、動物，甚至一件物件。', examples: ['一個怕醜嘅小學生', '我婆婆', '一隻流浪貓'] },
+    { id: 'want', q: '主角最想要咩？', hint: '一個願望、一個目標，或者想解決嘅問題。', examples: ['想同朋友和好', '想學識游水', '想開一間小店'] },
+    { id: 'obstacle', q: '遇到咩困難？', hint: '冇困難就冇故事，困難可以好小。', examples: ['唔敢開口', '落大雨去唔到', '俾人誤會'] },
+    { id: 'feeling', q: '想觀眾睇完有咩感受？', hint: '開心、感動、學到嘢，或者想再睇一次。', examples: ['覺得溫暖', '有勇氣試新嘢', '笑出嚟'] },
+    { id: 'scene', q: '邊一幕最想出現喺畫面？', hint: '諗一個最靚或者最重要嘅畫面。', examples: ['日落下兩個人握手', '雨停之後出彩虹'] },
+    { id: 'ending', q: '結局想點？', hint: '可以圓滿、可以留個問號。', examples: ['終於做到，朋友一齊慶祝', '留低一個微笑'] }
+  ];
+  var SCAMPER = [
+    { id: 'substitute', label: '換主角', q: '如果換另一個主角，故事會點唔同？' },
+    { id: 'combine', label: '合併想法', q: '加多一個角色或者另一條線，會點？' },
+    { id: 'adapt', label: '換地點年代', q: '搬去另一個地方或者年代，會點？' },
+    { id: 'magnify', label: '放大／縮小', q: '將困難放大十倍，或者縮到好細，會點？' },
+    { id: 'reverse', label: '調轉結局', q: '結局調轉嚟諗，會點？' },
+    { id: 'eliminate', label: '刪走一樣嘢', q: '刪走最重要嗰樣嘢，主角點算？' }
+  ];
+  var DAILY_TOPICS = ['今日嘅天氣變成一個角色', '一件舊物件嘅回憶', '如果動物識講嘢一日', '街坊之間嘅小好事', '第一次學新嘢嘅感覺', '一個地方嘅聲音', '一句說話改變一日'];
+  var CONSTRAINTS = ['30 秒講完', '完全無對白', '只用一個場景', '一鏡到底', '只用三種顏色', '結尾先講主題', '用一封信講故事'];
+
+  function styleById(id) { return STYLES.filter(function (s) { return s.id === id; })[0] || STYLES[0]; }
+  function aspectById(id) { return ASPECTS.filter(function (a) { return a.id === id; })[0] || ASPECTS[0]; }
+
+  function newProject(partial) {
+    var p = {
+      id: uid('proj'), name: '未命名項目', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+      outputType: 'video', ageMode: 'adult', sen: false, mode: 'simple',
+      idea: '', ideaSource: '', brief: { purpose: '社交短片', audience: '一般觀眾', durationSec: 60, aspect: '9:16', style: 'warm', imageUse: 'main', imageCount: 1 },
+      characters: [], scenes: [], shots: [], ideas: [], imageItems: [],
+      settings: { fontScale: 1, contrast: false, reduceMotion: false, subtitles: true, music: 'generated', musicMood: 'warm' }
+    };
+    if (partial) Object.keys(partial).forEach(function (k) { p[k] = partial[k]; });
+    return p;
+  }
+
+  function drawInspiration(seed, locked) {
+    var rand = rng(seed == null ? Math.random() * 1e9 : seed);
+    var out = {};
+    Object.keys(INSPIRATION).forEach(function (cat) {
+      out[cat] = (locked && locked[cat]) ? locked[cat] : pick(rand, INSPIRATION[cat]);
+    });
+    return out;
+  }
+  function inspirationToIdea(cards) {
+    return '關於「' + cards['題材'] + '」嘅故事：' + cards['角色'] + '喺' + cards['地點'] + '，因為' + cards['物件'] + '展開一段' + cards['情緒'] + '嘅經歷，最後' + cards['轉折'] + '。';
+  }
+  function guidedToIdea(answers) {
+    var a = answers || {};
+    var parts = [];
+    if (a.hero) parts.push('主角係' + a.hero);
+    if (a.want) parts.push('佢最想要' + a.want);
+    if (a.obstacle) parts.push('但遇到困難：' + a.obstacle);
+    if (a.scene) parts.push('最重要一幕係' + a.scene);
+    if (a.ending) parts.push('結局係' + a.ending);
+    if (a.feeling) parts.push('希望觀眾睇完' + a.feeling);
+    return parts.join('，') + (parts.length ? '。' : '');
+  }
+
+  function sceneCountFor(durationSec) { return clamp(Math.round(durationSec / 12), 3, 12); }
+
+  function generateScript(project) {
+    var idea = (project.idea || '一個溫暖嘅小故事').trim();
+    var n = sceneCountFor(project.brief.durationSec || 60);
+    var beats = [
+      { title: '開場鈎子', desc: '用一個畫面或者問題留住觀眾', narration: '你有冇試過，' + idea.replace(/。$/, '') + '？故事就由呢度開始。' },
+      { title: '主角登場', desc: '介紹主角同佢嘅日常', narration: '主角過住平凡嘅日子，心入面有一個小小嘅願望。' },
+      { title: '遇到困難', desc: '困難出現，唔可以再等', narration: '但係，困難嚟得好突然，佢要做一個決定。' },
+      { title: '嘗試同挫折', desc: '第一次嘗試未必成功', narration: '第一次嘗試，結果唔如理想。佢差啲想放棄。' },
+      { title: '有人伸出援手', desc: '轉捩點：陪伴同鼓勵', narration: '就在呢個時候，有人行埋嚟，輕輕講咗一句說話。' },
+      { title: '鼓起勇氣', desc: '主角再試一次', narration: '佢深呼吸，決定再試一次，今次唔同。' },
+      { title: '高潮', desc: '最重要嘅一幕', narration: '最緊張嘅一刻到咗，所有人屏住呼吸。' },
+      { title: '結局', desc: '願望達成或者釋懷', narration: '最後，佢做到了。原來勇氣，一直都喺自己心入面。' },
+      { title: '金句收尾', desc: '一句說話留畀觀眾', narration: '每一個小小嘅開始，都值得被記住。' }
+    ];
+    var chosen;
+    if (n <= 4) chosen = [beats[0], beats[2], beats[6], beats[8]].slice(0, n);
+    else if (n <= 6) chosen = [beats[0], beats[1], beats[2], beats[5], beats[7], beats[8]].slice(0, n);
+    else chosen = beats.slice(0, Math.min(n, beats.length));
+    while (chosen.length < n) chosen.splice(chosen.length - 1, 0, { title: '發展', desc: '故事繼續發展', narration: '故事一步一步，行向最重要嘅一刻。' });
+    var per = Math.max(3, Math.round((project.brief.durationSec || 60) / n));
+    return chosen.map(function (b, i) {
+      return { id: uid('scene'), title: '第 ' + (i + 1) + ' 場・' + b.title, desc: b.desc, narration: b.narration, subtitle: b.narration, durationSec: per };
+    });
+  }
+
+  function defaultCharacters(project) {
+    var style = styleById(project.brief.style);
+    return [
+      { id: uid('char'), name: '主角', look: '友善面孔、簡單衣著、標誌性紅圍巾', token: 'main character, friendly face, simple outfit, signature red scarf, consistent character design' },
+      { id: uid('char'), name: '配角', look: '溫柔長者、圓框眼鏡、米色外套', token: 'supporting character, gentle elder, round glasses, beige coat, consistent character design' }
+    ].map(function (c) { c.styleNote = style.mood; return c; });
+  }
+
+  var CAMERAS = ['遠景慢慢推近', '中景平視', '近景特寫', '低角度仰拍', '高角度俯瞰', '跟隨主角移動', '固定鏡頭', '慢慢拉遠'];
+  var TRANSITIONS = ['淡入淡出', '滑動', '縮放', '直接切換', '遮罩擦除'];
+  var SCENE_KEYWORDS = [
+    { keys: ['海', '船', '渡輪', '沙灘'], scene: 'sea', en: 'seaside, ocean waves, boat' },
+    { keys: ['山', '日落', '郊野', '鄉村'], scene: 'mountain', en: 'mountains, sunset, countryside' },
+    { keys: ['城市', '街道', '茶餐廳', '雜貨', '鄰居', '街坊'], scene: 'city', en: 'Hong Kong street, small shops, warm street lights' },
+    { keys: ['圖書館', '學校', '課室', '學習'], scene: 'room', en: 'cozy library interior, bookshelves, window light' },
+    { keys: ['天台', '花園', '種子', '花'], scene: 'garden', en: 'rooftop garden, plants, city skyline behind' },
+    { keys: ['雨', '彩虹'], scene: 'rain', en: 'after rain street, rainbow in sky, reflections' },
+    { keys: ['夜', '燈', '星'], scene: 'night', en: 'night scene, warm lamps, stars' }
+  ];
+  function sceneTypeFor(text) {
+    text = String(text || '');
+    for (var i = 0; i < SCENE_KEYWORDS.length; i++) {
+      if (SCENE_KEYWORDS[i].keys.some(function (k) { return text.indexOf(k) >= 0; })) return SCENE_KEYWORDS[i];
+    }
+    return { scene: 'meadow', en: 'open meadow, soft daylight, hopeful atmosphere' };
+  }
+
+  function buildPrompts(project, shot) {
+    var style = styleById(project.brief.style);
+    var chars = (project.characters || []).map(function (c) { return c.token; }).join('; ');
+    var st = sceneTypeFor((project.idea || '') + ' ' + shot.desc + ' ' + shot.title);
+    var aspect = project.brief.aspect;
+    var imagePrompt = style.mood + ', ' + st.en + ', ' + shot.desc + (chars ? ', ' + chars : '') + ', aspect ratio ' + aspect + ', high quality, no text, no watermark';
+    var videoPrompt = imagePrompt + ', camera: ' + shot.camera + ', gentle natural motion, consistent characters, ' + shot.durationSec + ' seconds';
+    var negative = 'blurry, deformed hands, extra fingers, distorted face, random text, watermark, logo, low quality' +
+      (project.ageMode === 'child' ? ', scary, violence, horror, inappropriate content' : '') +
+      (project.brief.style === 'anime' ? ', chibi, photorealistic, 3D render' : '');
+    return { imagePrompt: imagePrompt, videoPrompt: videoPrompt, negative: negative, sceneType: st.scene };
+  }
+
+  function storyboardFromScenes(project) {
+    return (project.scenes || []).map(function (s, i) {
+      var shot = {
+        id: uid('shot'), sceneId: s.id, title: s.title, desc: s.desc, narration: s.narration, subtitle: s.subtitle || s.narration,
+        durationSec: s.durationSec || 5, camera: CAMERAS[i % CAMERAS.length], transition: TRANSITIONS[i % TRANSITIONS.length],
+        seed: hashSeed(project.id + i + s.title) % 100000, imageData: '', imageSource: '', imageAlt: '', filter: 'none',
+        brightness: 100, contrast: 100, saturate: 100, narrationAudio: ''
+      };
+      var pr = buildPrompts(project, shot);
+      shot.imagePrompt = pr.imagePrompt; shot.videoPrompt = pr.videoPrompt; shot.negative = pr.negative; shot.sceneType = pr.sceneType;
+      return shot;
+    });
+  }
+
+  function imageItemsFromIdea(project) {
+    var use = IMAGE_USES.filter(function (u) { return u.id === project.brief.imageUse; })[0] || IMAGE_USES[0];
+    var count = clamp(project.brief.imageCount || use.count, 1, 12);
+    var idea = (project.idea || '一張溫暖嘅圖').trim();
+    var labels = count === 1 ? [use.label] : Array.from({ length: count }, function (_, i) { return use.label + ' ' + (i + 1) + '/' + count; });
+    return labels.map(function (label, i) {
+      var item = {
+        id: uid('img'), title: label, desc: idea + (count > 1 ? '（第 ' + (i + 1) + ' 張，故事發展）' : ''),
+        text: i === 0 ? (project.name !== '未命名項目' ? project.name : '') : '',
+        seed: hashSeed(project.id + 'img' + i + idea) % 100000, imageData: '', imageSource: '', filter: 'none',
+        brightness: 100, contrast: 100, saturate: 100, durationSec: 4, camera: CAMERAS[i % CAMERAS.length],
+        transition: '淡入淡出', narration: '', subtitle: '', sceneType: sceneTypeFor(idea).scene
+      };
+      var pr = buildPrompts(project, item);
+      item.imagePrompt = pr.imagePrompt; item.videoPrompt = pr.videoPrompt; item.negative = pr.negative;
+      return item;
+    });
+  }
+
+  function totalDuration(shots) { return (shots || []).reduce(function (a, s) { return a + (Number(s.durationSec) || 0); }, 0); }
+  function fmtTime(sec) { sec = Math.max(0, Math.round(sec)); var m = Math.floor(sec / 60), s = sec % 60; return m + ':' + (s < 10 ? '0' : '') + s; }
+  function srtTime(sec) {
+    var ms = Math.round((sec % 1) * 1000); sec = Math.floor(sec);
+    var h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
+    function p(n, l) { return String(n).padStart(l, '0'); }
+    return p(h, 2) + ':' + p(m, 2) + ':' + p(s, 2) + ',' + p(ms, 3);
+  }
+  function buildSRT(shots) {
+    var t = 0, out = [];
+    (shots || []).forEach(function (s, i) {
+      var d = Number(s.durationSec) || 4;
+      out.push((i + 1) + '\n' + srtTime(t) + ' --> ' + srtTime(t + d) + '\n' + (s.subtitle || s.narration || '') + '\n');
+      t += d;
+    });
+    return out.join('\n');
+  }
+  function csvEscape(v) { v = String(v == null ? '' : v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
+  function buildCSV(shots) {
+    var rows = [['鏡號', '標題', '秒數', '景別運鏡', '畫面描述', '旁白', '字幕', '轉場', '畫面提示詞', '影片提示詞', '負面提示詞', 'seed']];
+    (shots || []).forEach(function (s, i) {
+      rows.push([i + 1, s.title, s.durationSec, s.camera, s.desc, s.narration, s.subtitle, s.transition, s.imagePrompt, s.videoPrompt, s.negative, s.seed]);
+    });
+    return rows.map(function (r) { return r.map(csvEscape).join(','); }).join('\n');
+  }
+  function buildMarkdown(project) {
+    var lines = ['# ' + project.name, '', '- 輸出類型：' + project.outputType, '- 用途：' + project.brief.purpose,
+      '- 受眾：' + project.brief.audience, '- 比例：' + project.brief.aspect, '- 風格：' + styleById(project.brief.style).label,
+      '- 想法：' + project.idea, '', '## 劇本', ''];
+    (project.scenes || []).forEach(function (s) { lines.push('### ' + s.title + '（' + s.durationSec + ' 秒）', s.desc, '', '旁白：' + s.narration, ''); });
+    lines.push('## 分鏡', '');
+    (project.shots || []).forEach(function (s, i) {
+      lines.push('### 鏡 ' + (i + 1) + ' ' + s.title, '- 秒數：' + s.durationSec + '｜運鏡：' + s.camera + '｜轉場：' + s.transition,
+        '- 畫面：' + s.desc, '- 字幕：' + (s.subtitle || ''), '- 畫面提示詞：`' + s.imagePrompt + '`',
+        '- 影片提示詞：`' + s.videoPrompt + '`', '- 負面提示詞：`' + s.negative + '`', '');
+    });
+    return lines.join('\n');
+  }
+  function stripSecrets(obj) {
+    if (Array.isArray(obj)) return obj.map(stripSecrets);
+    if (obj && typeof obj === 'object') {
+      var out = {};
+      Object.keys(obj).forEach(function (k) {
+        if (/api[-_]?key|password|secret|token|authorization/i.test(k)) return;
+        out[k] = stripSecrets(obj[k]);
+      });
+      return out;
+    }
+    return obj;
+  }
+  function exportProjectJSON(project) { return JSON.stringify(stripSecrets(project), null, 2); }
+
+  function comfyPack(project) {
+    return JSON.stringify({
+      note: 'ComfyUI 逐鏡提示詞包：將每鏡 prompt 貼入 CLIP Text Encode，negative 貼入負面節點，seed 對應 KSampler。',
+      aspect: project.brief.aspect, style: styleById(project.brief.style).label,
+      shots: (project.shots || []).map(function (s, i) { return { shot: i + 1, title: s.title, positive: s.imagePrompt, negative: s.negative, seed: s.seed, durationSec: s.durationSec }; })
+    }, null, 2);
+  }
+  function moneyPrinterConfig(project) {
+    return [
+      '# MoneyPrinterTurbo 交接設定（貼入其 Web UI / config）',
+      'video_subject = "' + (project.idea || project.name).replace(/"/g, "'") + '"',
+      'video_aspect = "' + (project.brief.aspect === '9:16' ? '9:16' : project.brief.aspect === '1:1' ? '1:1' : '16:9') + '"',
+      'video_language = "zh-HK"',
+      '# 旁白稿（逐句）',
+      (project.shots || []).map(function (s) { return '# ' + (s.narration || ''); }).join('\n'),
+      '# 注意：素材與 TTS 來源各自有條款，商用前請核查。'
+    ].join('\n');
+  }
+  function remotionProps(project) {
+    return JSON.stringify({
+      note: 'Remotion props：授權為自訂條款，營利規模可能需要公司授權，使用前請核查。',
+      title: project.name, aspect: project.brief.aspect, fps: 30,
+      shots: (project.shots || []).map(function (s) { return { title: s.title, durationSec: s.durationSec, subtitle: s.subtitle, transition: s.transition }; })
+    }, null, 2);
+  }
+  function ffmpegCommands(project) {
+    var n = (project.shots || []).length;
+    return [
+      '# FFmpeg 合成指令預覽（請自行核對檔名後先執行）',
+      '# 1) 將逐鏡片段命名 clip01.mp4, clip02.mp4 ... 共 ' + n + ' 段',
+      "printf \"file '%s'\\n\" clip*.mp4 > concat.txt",
+      'ffmpeg -f concat -safe 0 -i concat.txt -c copy merged.mp4',
+      '# 2) 燒入字幕（如需要）',
+      'ffmpeg -i merged.mp4 -vf "subtitles=subtitles.srt" -c:a copy final.mp4'
+    ].join('\n');
+  }
+
+  var PLATFORMS = [
+    { name: 'LTX Studio', step: '劇本→分鏡', route: '專業付費', strength: '劇本自動拆鏡、Elements 角色一致、逐鏡 Retake', limit: '雲端訂閱，商用授權視乎計劃', url: 'https://ltx.io/studio', license: '商業服務' },
+    { name: 'Runway', step: '影片生成', route: '專業付費', strength: '多模型貨架、reference 一致、運鏡控制', limit: '點數制，成本要預算', url: 'https://runwayml.com', license: '商業服務' },
+    { name: 'Kling AI', step: '影片生成', route: '自帶帳戶', strength: '主體一致、多鏡頭、圖生影片', limit: '地區與條款以官網為準', url: 'https://klingai.com', license: '商業服務' },
+    { name: 'Luma Dream Machine', step: '影片生成', route: '自帶帳戶', strength: '首尾 keyframe、camera path', limit: '免費版有水印／限制', url: 'https://lumalabs.ai/dream-machine', license: '商業服務' },
+    { name: 'Pika', step: '影片特效', route: '自帶帳戶', strength: '簡單特效預設，新手易上手', limit: '長片同一致性較弱', url: 'https://pika.art', license: '商業服務' },
+    { name: 'Google Flow / Veo', step: '影片生成', route: '專業付費', strength: '原生對白音效、scene builder', limit: '地區可用性以官方為準，唔好用 VPN 規避', url: 'https://labs.google/fx/tools/flow', license: '商業服務' },
+    { name: 'CapCut', step: '剪接字幕', route: '免費優先', strength: '時間軸、自動字幕、範本多', limit: '素材授權要逐項睇', url: 'https://www.capcut.com', license: '商業服務' },
+    { name: 'Pictory / Fliki', step: '題目成片', route: '自帶帳戶', strength: '題目一鍵成片、素材庫配畫面', limit: '畫面多為素材片，獨特性較低', url: 'https://pictory.ai', license: '商業服務' },
+    { name: 'HeyGen', step: '數字人主播', route: '專業付費', strength: 'AI 主播講稿', limit: '肖像授權同 AI 披露要做足', url: 'https://www.heygen.com', license: '商業服務' },
+    { name: 'MoneyPrinterTurbo (GitHub)', step: '快速短片', route: '本地免費', strength: '題目→劇本→素材→TTS→字幕→成片一條龍、批量', limit: '素材與 TTS 來源各自條款', url: 'https://github.com/harry0703/MoneyPrinterTurbo', license: 'MIT（程式）；素材另計' },
+    { name: 'ComfyUI + Wan (GitHub)', step: '本地生圖生片', route: '本地 GPU', strength: '節點工作流、本地運行、私隱好', limit: '需要較高 VRAM；模型授權逐個唔同', url: 'https://github.com/comfyanonymous/ComfyUI', license: 'ComfyUI GPL-3.0；Wan Apache-2.0（以 repo 為準）' },
+    { name: 'VideoLingo / Whisper (GitHub)', step: '字幕配音', route: '本地免費', strength: '字幕對齊、翻譯、配音、逐字時間戳', limit: '要自己安裝同調校', url: 'https://github.com/Huanshere/VideoLingo', license: '以 repo 為準' },
+    { name: 'Remotion (GitHub)', step: '程式化渲染', route: '本地免費', strength: '用 React 模板批量出片', limit: '自訂授權，營利規模可能要付費公司授權', url: 'https://github.com/remotion-dev/remotion', license: '自訂授權（非 OSI）' }
+  ];
+  function recommendPlatforms(shot, project) {
+    var text = ((shot && shot.desc) || '') + ' ' + ((project && project.idea) || '');
+    var recs = [];
+    if (/對白|講嘢|主播|介紹/.test(text)) recs.push({ name: 'Google Flow / Veo', reason: '呢鏡有對白，原生音訊可以一次過生成對白同環境聲。' });
+    if (/角色|主角|一致/.test(text) || (project && project.characters && project.characters.length)) recs.push({ name: 'Kling AI', reason: '有固定角色，Elements 主體一致幫到跨鏡頭唔變樣。' });
+    recs.push({ name: 'LTX Studio', reason: '想逐鏡改到滿意先渲染，Retake 唔使成條片重做。' });
+    recs.push({ name: 'ComfyUI + Wan (GitHub)', reason: '有本地 GPU 又想慳成本同保私隱，可以本地生成。' });
+    recs.push({ name: '本中心內置渲染', reason: '唔想開其他帳戶，用本機插圖即刻出到片。' });
+    return recs.slice(0, 3);
+  }
+
+  function validateKeyEntry(entry, existing) {
+    var errors = [];
+    if (!entry.name) errors.push('請填名稱');
+    if (!entry.key || entry.key.length < 8) errors.push('Key 太短，請檢查');
+    if (existing && existing.length >= MAX_KEYS && !entry.id) errors.push('最多 ' + MAX_KEYS + ' 個 Key');
+    if (entry.baseUrl && !/^https:\/\//.test(entry.baseUrl)) errors.push('Base URL 要用 https:// 開頭');
+    return errors;
+  }
+  function maskKey(key) { if (!key) return ''; return key.length <= 8 ? '••••' : key.slice(0, 3) + '••••' + key.slice(-4); }
+  function estimateCost(count, unitPrice) { return Math.round(count * (Number(unitPrice) || 0) * 100) / 100; }
+
+  function missingGuidance(project) {
+    var missing = [];
+    if (!project.idea) missing.push({ field: 'idea', q: '你想整一個咩故事／畫面？講一句就得。', examples: ['婆婆同孫女去海邊', '介紹我間小店', '小貓學識分享'] });
+    if (!project.brief.purpose) missing.push({ field: 'purpose', q: '呢條片／呢張圖用嚟做咩？', examples: PURPOSES.slice(0, 4) });
+    if (!project.brief.audience) missing.push({ field: 'audience', q: '主要俾邊個睇？', examples: ['小朋友', '家長', '街坊', '顧客'] });
+    return missing;
+  }
+
+  /* Store-only ZIP writer (no compression) */
+  var CRC_TABLE = null;
+  function crc32(bytes) {
+    if (!CRC_TABLE) {
+      CRC_TABLE = [];
+      for (var n = 0; n < 256; n++) { var c = n; for (var k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; CRC_TABLE[n] = c >>> 0; }
+    }
+    var crc = 0xFFFFFFFF;
+    for (var i = 0; i < bytes.length; i++) crc = CRC_TABLE[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+    return (crc ^ 0xFFFFFFFF) >>> 0;
+  }
+  function makeZip(files) {
+    var enc = new TextEncoder();
+    var chunks = [], central = [], offset = 0;
+    files.forEach(function (f) {
+      var nameBytes = enc.encode(f.name);
+      var data = f.data instanceof Uint8Array ? f.data : enc.encode(String(f.data));
+      var crc = crc32(data);
+      var local = new DataView(new ArrayBuffer(30));
+      local.setUint32(0, 0x04034b50, true); local.setUint16(4, 20, true); local.setUint16(6, 0x0800, true);
+      local.setUint16(8, 0, true); local.setUint32(14, crc, true);
+      local.setUint32(18, data.length, true); local.setUint32(22, data.length, true);
+      local.setUint16(26, nameBytes.length, true);
+      chunks.push(new Uint8Array(local.buffer), nameBytes, data);
+      var cen = new DataView(new ArrayBuffer(46));
+      cen.setUint32(0, 0x02014b50, true); cen.setUint16(4, 20, true); cen.setUint16(6, 20, true);
+      cen.setUint16(8, 0x0800, true); cen.setUint32(16, crc, true);
+      cen.setUint32(20, data.length, true); cen.setUint32(24, data.length, true);
+      cen.setUint16(28, nameBytes.length, true); cen.setUint32(42, offset, true);
+      central.push(new Uint8Array(cen.buffer), nameBytes);
+      offset += 30 + nameBytes.length + data.length;
+    });
+    var centralSize = central.reduce(function (a, c) { return a + c.length; }, 0);
+    var end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true);
+    end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+    end.setUint32(12, centralSize, true); end.setUint32(16, offset, true);
+    var all = chunks.concat(central, [new Uint8Array(end.buffer)]);
+    var total = all.reduce(function (a, c) { return a + c.length; }, 0);
+    var out = new Uint8Array(total), pos = 0;
+    all.forEach(function (c) { out.set(c, pos); pos += c.length; });
+    return out;
+  }
+  function dataUrlToBytes(dataUrl) {
+    var parts = String(dataUrl).split(',');
+    var bin = atob(parts[1] || '');
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  }
+
+  var api = {
+    VERSION: VERSION, MAX_KEYS: MAX_KEYS, AGE_MODES: AGE_MODES, OUTPUT_TYPES: OUTPUT_TYPES, STYLES: STYLES,
+    PURPOSES: PURPOSES, ASPECTS: ASPECTS, IMAGE_USES: IMAGE_USES, KEY_ROLES: KEY_ROLES, PROVIDERS: PROVIDERS,
+    INSPIRATION: INSPIRATION, GUIDED_QUESTIONS: GUIDED_QUESTIONS, SCAMPER: SCAMPER, DAILY_TOPICS: DAILY_TOPICS,
+    CONSTRAINTS: CONSTRAINTS, CAMERAS: CAMERAS, TRANSITIONS: TRANSITIONS, PLATFORMS: PLATFORMS,
+    uid: uid, clamp: clamp, hashSeed: hashSeed, rng: rng, styleById: styleById, aspectById: aspectById,
+    newProject: newProject, drawInspiration: drawInspiration, inspirationToIdea: inspirationToIdea,
+    guidedToIdea: guidedToIdea, generateScript: generateScript, defaultCharacters: defaultCharacters,
+    sceneTypeFor: sceneTypeFor, buildPrompts: buildPrompts, storyboardFromScenes: storyboardFromScenes,
+    imageItemsFromIdea: imageItemsFromIdea, totalDuration: totalDuration, fmtTime: fmtTime,
+    buildSRT: buildSRT, buildCSV: buildCSV, buildMarkdown: buildMarkdown, stripSecrets: stripSecrets,
+    exportProjectJSON: exportProjectJSON, comfyPack: comfyPack, moneyPrinterConfig: moneyPrinterConfig,
+    remotionProps: remotionProps, ffmpegCommands: ffmpegCommands, recommendPlatforms: recommendPlatforms,
+    validateKeyEntry: validateKeyEntry, maskKey: maskKey, estimateCost: estimateCost,
+    missingGuidance: missingGuidance, crc32: crc32, makeZip: makeZip, dataUrlToBytes: dataUrlToBytes
+  };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  global.MediaCore = api;
+})(typeof window !== 'undefined' ? window : globalThis);
