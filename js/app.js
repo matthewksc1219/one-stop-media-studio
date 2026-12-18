@@ -14,16 +14,77 @@
   }
   function saveJSON(key, val, store) {
     try { (store || localStorage).setItem(key, JSON.stringify(val)); return true; }
-    catch (e) { toast('裝置儲存空間不足，圖片可能未保存到。請匯出項目備份。'); return false; }
+    catch (e) { toast(t('ui.storageFull')); return false; }
   }
-  var settings = Object.assign({ fontScale: 1, contrast: false, reduceMotion: false, sen: false, ageMode: 'adult', mode: 'simple', onboarded: false },
+  var settings = Object.assign({ fontScale: 1, contrast: false, reduceMotion: false, sen: false, ageMode: 'adult', mode: 'simple', onboarded: false, keySlots: Core.DEFAULT_KEY_SLOTS },
     loadJSON('oms-settings', {}));
   var projects = loadJSON('oms-projects', []);
   var currentId = loadJSON('oms-current', null);
   function project() { return projects.filter(function (p) { return p.id === currentId; })[0] || null; }
+  /* Heavy media (image/audio data URLs) live in IndexedDB; localStorage keeps
+     metadata + settings only, so many images do not blow the quota.
+     Old projects with inline media migrate automatically on load. */
+  var idb = null, idbFailed = false;
+  function openIdb() {
+    return new Promise(function (resolve) {
+      if (!('indexedDB' in window)) { idbFailed = true; resolve(null); return; }
+      var req = indexedDB.open('one-stop-media-studio', 1);
+      req.onupgradeneeded = function () { req.result.createObjectStore('media'); };
+      req.onsuccess = function () { idb = req.result; resolve(idb); };
+      req.onerror = function () { idbFailed = true; resolve(null); };
+    });
+  }
+  function idbPutAll(media) {
+    return new Promise(function (resolve) {
+      if (!idb || !Object.keys(media).length) { resolve(!!idb); return; }
+      try {
+        var tx = idb.transaction('media', 'readwrite'), store = tx.objectStore('media');
+        Object.keys(media).forEach(function (k) { store.put(media[k], k); });
+        tx.oncomplete = function () { resolve(true); };
+        tx.onerror = function () { resolve(false); };
+      } catch (e) { resolve(false); }
+    });
+  }
+  function idbGetAll() {
+    return new Promise(function (resolve) {
+      if (!idb) { resolve({}); return; }
+      try {
+        var store = idb.transaction('media', 'readonly').objectStore('media');
+        var keysReq = store.getAllKeys(), valsReq = store.getAll();
+        valsReq.onsuccess = function () {
+          var out = {};
+          (keysReq.result || []).forEach(function (k, i) { out[k] = valsReq.result[i]; });
+          resolve(out);
+        };
+        valsReq.onerror = function () { resolve({}); };
+      } catch (e) { resolve({}); }
+    });
+  }
   function saveProjects() {
     projects.forEach(function (p) { p.updatedAt = new Date().toISOString(); });
-    saveJSON('oms-projects', projects); saveJSON('oms-current', currentId);
+    saveJSON('oms-current', currentId);
+    if (idbFailed || !idb) { saveJSON('oms-projects', projects); return; }
+    var metas = [], allMedia = {};
+    projects.forEach(function (p) {
+      var split = Core.splitProjectMedia(p);
+      metas.push(split.meta);
+      Object.keys(split.media).forEach(function (k) { allMedia[k] = split.media[k]; });
+    });
+    idbPutAll(allMedia).then(function (ok) {
+      if (ok) saveJSON('oms-projects', metas);
+      else { saveJSON('oms-projects', projects); toast(t('storage.idbFail')); }
+    });
+  }
+  function migrateMedia() {
+    var hadInline = projects.some(function (p) { return Core.projectHasInlineMedia(p); });
+    return openIdb().then(function () {
+      if (idbFailed) { if (hadInline) toast(t('storage.idbFail')); return; }
+      return idbGetAll().then(function (media) {
+        projects = projects.map(function (p) { return Core.mergeProjectMedia(p, media); });
+        if (hadInline) { saveProjects(); toast(t('storage.migrated')); }
+        render();
+      });
+    });
   }
   function saveSettings() { saveJSON('oms-settings', settings); applySettings(); }
   function applySettings() {
@@ -58,12 +119,22 @@
     saveJSON('oms-keys-remember', keys.filter(function (k) { return k.remember; }));
     saveJSON('oms-keys-session', keys.filter(function (k) { return !k.remember; }), sessionStorage);
   }
-  function keyForRole(role) {
-    return keys.filter(function (k) { return k.role === role && k.enabled !== false; })[0] ||
-           keys.filter(function (k) { return k.role === '通用' && k.enabled !== false; })[0] || null;
+  function keySlots() { return Core.keySlotInfo(keys, settings.keySlots); }
+  function keyForRole(role, task) {
+    var p = project();
+    if (task && p && p.routing && p.routing[task]) {
+      var chosen = keys.filter(function (k) { return k.id === p.routing[task] && k.enabled !== false; })[0];
+      if (chosen) return chosen;
+    }
+    return keys.filter(function (k) { return Core.keyRoles(k).indexOf(role) >= 0 && k.enabled !== false; })[0] ||
+           keys.filter(function (k) { return Core.keyRoles(k).indexOf('通用') >= 0 && k.enabled !== false; })[0] || null;
+  }
+  function validateOrToast(entry) {
+    var errors = Core.validateKeyEntry(entry, keys, settings.keySlots);
+    return errors.map(function (e) { return e === 'slots-full' ? t('keys.slotsFull') : e; });
   }
   function aiChat(role, prompt) {
-    var k = keyForRole(role);
+    var k = keyForRole(role, role === '編劇' ? 'script' : null);
     if (!k) return Promise.reject(new Error('no-key'));
     return fetch(k.baseUrl.replace(/\/$/, '') + '/chat/completions', {
       method: 'POST',
@@ -75,7 +146,7 @@
     }).then(function (j) { return j.choices[0].message.content; });
   }
   function aiImage(prompt, aspect) {
-    var k = keyForRole('畫面生成');
+    var k = keyForRole('畫面生成', 'image');
     if (!k) return Promise.reject(new Error('no-key'));
     var size = aspect === '9:16' ? '1024x1536' : aspect === '16:9' ? '1536x1024' : '1024x1024';
     return fetch(k.baseUrl.replace(/\/$/, '') + '/images/generations', {
@@ -160,19 +231,17 @@
           '<span class="t">' + esc(outputLabel(o.id)) + '</span><span class="d">' + esc(o.desc) + '</span></button>';
       }).join('') + '</div>' +
       '<div class="card"><h2>🧭 ' + esc(t('home.guide')) + '</h2>' +
-      '<p class="muted">一次只問一條，唔明有解釋，可跳過可返回。小朋友、長者、SEN 都跟到。</p>' +
+      t('ui.homeGuideDesc') +
       '<div class="btnrow"><button type="button" class="btn primary" id="startWizard">' + esc(t('home.guide')) + '</button>' +
       '<button type="button" class="btn warm" id="startOneClick">⚡ ' + esc(t('home.oneclick')) + '</button></div>' +
       '<p class="muted small">' + esc(t('home.oneclickDesc')) + '</p></div>' +
       (p ? '<div class="card"><h2>📁 ' + esc(p.name) + '</h2><p class="muted">' + esc(p.idea || '') + '</p>' +
         '<div class="btnrow"><button type="button" class="btn primary" id="continueProject">' + esc(t('common.keep')) + '</button></div></div>' : '') +
-      '<div class="card"><h2>💡 ' + esc(t('nav.ideas')) + '</h2><p class="muted">未有想法？抽靈感卡，或者答幾條引導問題，中心幫你整理成想法。</p>' +
+      '<div class="card"><h2>💡 ' + esc(t('nav.ideas')) + t('ui.homeIdeasDesc') +
       '<div class="btnrow"><button type="button" class="btn" id="goIdeas">' + esc(t('ideas.inspire')) + '</button></div></div>';
   }
   function outputLabel(id) {
-    var map = { image: t('image.only'), video: '製作影片', both: '圖片加影片' };
-    if (I18n.getLang() === 'en') map = { image: 'Images only', video: 'Make a video', both: 'Images + video' };
-    if (I18n.getLang() === 'zh-Hans') map = { image: '只出图片', video: '制作影片', both: '图片加影片' };
+    var map = { image: t('image.only'), video: t('video.make'), both: t('video.both') };
     return map[id] || id;
   }
   function bindHome() {
@@ -213,7 +282,7 @@
       }).join('') + '</div>';
     } else if (step === 'idea') {
       body = '<h2>' + esc(t('wizard.idea')) + '</h2><p class="muted">' + esc(t('wizard.ideaHelp')) + '</p>' +
-        '<label class="field"><span class="sr-only">idea</span><textarea id="wizIdea" placeholder="例如：婆婆同孫女去海邊，學識分享">' + esc(d.idea) + '</textarea></label>' +
+        t('ui.wizIdeaPh') + esc(d.idea) + '</textarea></label>' +
         '<div class="btnrow"><button type="button" class="btn" id="wizVoice">🎙️ ' + esc(t('common.voice')) + '</button>' +
         '<button type="button" class="btn" id="wizExample">' + esc(t('common.example')) + '</button>' +
         '<button type="button" class="btn" id="wizInspire">🎴 ' + esc(t('ideas.draw')) + '</button>' +
@@ -230,10 +299,10 @@
       body = '<h2>' + esc(t('wizard.details')) + '</h2>' +
         '<label class="field"><span>' + esc(t('field.purpose')) + '</span><select id="wizPurpose">' + Core.PURPOSES.map(function (p) {
           return '<option ' + (d.brief.purpose === p ? 'selected' : '') + '>' + esc(p) + '</option>'; }).join('') + '</select></label>' +
-        '<label class="field"><span>' + esc(t('field.audience')) + '</span><input id="wizAudience" value="' + esc(d.brief.audience) + '" placeholder="例如：家長同小朋友"></label>' +
+        '<label class="field"><span>' + esc(t('field.audience')) + '</span><input id="wizAudience" value="' + esc(d.brief.audience) + t('ui.wizAudiencePh') +
         (d.outputType !== 'image'
           ? '<label class="field"><span>' + esc(t('field.duration')) + '</span><select id="wizDuration">' +
-            [15, 30, 60, 120, 180].map(function (s) { return '<option value="' + s + '"' + (d.brief.durationSec === s ? ' selected' : '') + '>' + s + ' 秒</option>'; }).join('') + '</select></label>'
+            [15, 30, 60, 120, 180].map(function (s) { return '<option value="' + s + '"' + (d.brief.durationSec === s ? ' selected' : '') + '>' + s + t('ui.secOption'); }).join('') + '</select></label>'
           : '<label class="field"><span>' + esc(t('image.use')) + '</span><select id="wizImageUse">' +
             Core.IMAGE_USES.map(function (u) { return '<option value="' + u.id + '"' + (d.brief.imageUse === u.id ? ' selected' : '') + '>' + esc(u.label) + '</option>'; }).join('') + '</select></label>' +
             '<label class="field"><span>' + esc(t('image.count')) + '</span><input type="number" id="wizImageCount" min="1" max="12" value="' + d.brief.imageCount + '"></label>') +
@@ -242,17 +311,17 @@
     } else if (step === 'key') {
       body = '<h2>' + esc(t('wizard.key')) + '</h2><div class="notice">' + esc(t('wizard.keyHelp')) + '</div>' +
         (d.ageMode === 'child' ? '<p class="muted">' + esc(t('child.hidden')) + '</p>'
-          : '<p class="muted">而家有 ' + keys.length + ' 個 Key。可以之後先喺「AI Key 中心」加，唔使而家決定。</p>' +
+          : t('ui.keysNowPre') + keys.length + t('ui.keysNowPost') +
             '<div class="btnrow"><button type="button" class="btn warm" id="wizAgentGuide">' +
             esc(t('agent.start')) + '</button></div>' +
             '<p class="muted small">' + esc(t('agent.intro')) + '</p>');
     } else if (step === 'confirm') {
       body = '<h2>' + esc(t('wizard.confirm')) + '</h2><dl class="kv">' +
-        '<dt>' + esc(t('field.whoUses')) + '</dt><dd>' + esc((Core.AGE_MODES.filter(function (a) { return a.id === d.ageMode; })[0] || {}).label || d.ageMode) + (d.sen ? '＋SEN 易讀' : '') + '</dd>' +
-        '<dt>整咩</dt><dd>' + esc(outputLabel(d.outputType)) + '</dd>' +
-        '<dt>' + esc(t('field.idea')) + '</dt><dd>' + esc(d.idea || '（未填，會用溫暖小故事範例）') + '</dd>' +
+        '<dt>' + esc(t('field.whoUses')) + '</dt><dd>' + esc((Core.AGE_MODES.filter(function (a) { return a.id === d.ageMode; })[0] || {}).label || d.ageMode) + (d.sen ? t('ui.senSuffix') : '') + '</dd>' +
+        t('ui.confirmWhat') + esc(outputLabel(d.outputType)) + '</dd>' +
+        '<dt>' + esc(t('field.idea')) + '</dt><dd>' + esc(d.idea || t('ui.confirmIdeaEmpty')) + '</dd>' +
         '<dt>' + esc(t('field.style')) + '</dt><dd>' + esc(Core.styleById(d.brief.style).label) + '</dd>' +
-        '<dt>用途／受眾</dt><dd>' + esc(d.brief.purpose) + '／' + esc(d.brief.audience) + '</dd>' +
+        t('ui.confirmPurpose') + esc(d.brief.purpose) + '／' + esc(d.brief.audience) + '</dd>' +
         '<dt>' + esc(t('field.aspect')) + '</dt><dd>' + esc(d.brief.aspect) + '</dd></dl>' +
         '<label class="field"><span>' + esc(t('field.projectName')) + '</span><input id="wizName" value="' + esc(d.name === '未命名項目' ? (d.idea || '我的作品').slice(0, 24) : d.name) + '"></label>';
     }
@@ -297,13 +366,13 @@
     if (wag) wag.addEventListener('click', function () { wizCollect(); startAgentGuide({ returnTo: 'wizard' }); });
     $('#wizHelp').addEventListener('click', function () {
       var helps = {
-        who: '揀年齡唔係考試，係幫中心調校字體大小、步驟多少同範本。小朋友模式會收起 API Key 同外部連結，要大人陪同。',
-        what: '只出圖片就唔使行影片步驟；製作影片會一步一步做劇本分鏡；兩樣都要就揀圖片加影片。中途可以改。',
-        idea: '講一句就得，例如「介紹我間小店」或者「小貓學識分享」。唔完整唔緊要，創意工坊會引導你補完。',
-        style: '風格決定顏色同畫面感覺，之後隨時可以換。',
-        details: '用途同受眾幫中心揀啱語氣；比例跟發布平台揀，手機短片多數直度 9:16。',
+        who: t('ui.helpWho'),
+        what: t('ui.helpWhat'),
+        idea: t('ui.helpIdea'),
+        style: t('ui.helpStyle'),
+        details: t('ui.helpDetails'),
         key: t('wizard.keyHelp'),
-        confirm: '睇清楚先開始，開始之後每一步都可以返轉頭改，內容唔會唔見。'
+        confirm: t('ui.helpConfirm')
       };
       $('#wizHelpOut').innerHTML = '<div class="notice">' + esc(helps[WIZ_STEPS[wiz.step]]) + '</div>';
       speak(helps[WIZ_STEPS[wiz.step]]);
@@ -351,28 +420,28 @@
   function viewIdeas() {
     var p = project();
     var tabs = [['fragment', t('ideas.fragment')], ['inspire', t('ideas.inspire')], ['improve', t('ideas.improve')], ['library', t('ideas.library')]];
-    var body = '<h1>💡 ' + esc(t('nav.ideas')) + '</h1><p class="muted">創意教練只負責引導同整理，唔會覆蓋你原意。想法選定後一鍵入製作流程。</p>' +
+    var body = '<h1>💡 ' + esc(t('nav.ideas')) + t('ui.ideasIntro') +
       '<div class="steps" role="tablist">' + tabs.map(function (tb) {
         return '<button type="button" data-ideatab="' + tb[0] + '"' + (ideaTab === tb[0] ? ' aria-current="step"' : '') + '>' + esc(tb[1]) + '</button>';
       }).join('') + '</div>';
     if (ideaTab === 'inspire') {
-      body += '<div class="card"><h2>🎴 靈感卡／故事骰</h2>' +
-        '<p class="muted">每日一題：' + esc(Core.DAILY_TOPICS[new Date().getDate() % Core.DAILY_TOPICS.length]) +
-        '｜限制挑戰：' + esc(Core.CONSTRAINTS[new Date().getDate() % Core.CONSTRAINTS.length]) + '</p>' +
+      body += t('ui.inspireTitle') +
+        t('ui.dailyTopic') + esc(Core.DAILY_TOPICS[new Date().getDate() % Core.DAILY_TOPICS.length]) +
+        t('ui.constraint') + esc(Core.CONSTRAINTS[new Date().getDate() % Core.CONSTRAINTS.length]) + '</p>' +
         (inspCards ? '<div class="grid cols3">' + Object.keys(inspCards).map(function (cat) {
           return '<div class="shot"><strong>' + esc(cat) + '</strong><p>' + esc(inspCards[cat]) + '</p>' +
             '<button type="button" class="chip" data-lock="' + esc(cat) + '" aria-pressed="' + !!inspLocked[cat] + '">' +
-            (inspLocked[cat] ? '🔒 已鎖定' : '🔓 ' + esc(t('ideas.lock'))) + '</button></div>';
-        }).join('') + '</div><div class="notice">' + esc(Core.inspirationToIdea(inspCards)) + '</div>' : '<p class="muted">撳掣抽六張卡：題材、角色、地點、物件、情緒、轉折。鍾意嘅卡可以鎖定，其餘再抽。</p>') +
+            (inspLocked[cat] ? t('ui.locked') : '🔓 ' + esc(t('ideas.lock'))) + '</button></div>';
+        }).join('') + '</div><div class="notice">' + esc(Core.inspirationToIdea(inspCards)) + '</div>' : t('ui.inspireHelp')) +
         '<div class="btnrow"><button type="button" class="btn primary" id="drawCards">🎴 ' + esc(t('ideas.draw')) + '</button>' +
         (inspCards ? '<button type="button" class="btn warm" id="useInsp">' + esc(t('ideas.useThis')) + '</button>' +
-          '<button type="button" class="btn" id="saveInsp">存入想法庫</button>' : '') + '</div></div>';
+          t('ui.saveIdeaBtn') : '') + '</div></div>';
     } else if (ideaTab === 'fragment') {
       var q = Core.GUIDED_QUESTIONS[guidedIdx];
-      body += '<div class="card"><h2>🧭 引導問題 (' + (guidedIdx + 1) + '/' + Core.GUIDED_QUESTIONS.length + ')</h2>';
+      body += t('ui.guidedTitle') + (guidedIdx + 1) + '/' + Core.GUIDED_QUESTIONS.length + ')</h2>';
       if (q) {
         body += '<p style="font-size:1.25rem;font-weight:700">' + esc(q.q) + '</p><p class="muted">' + esc(q.hint) + '</p>' +
-          '<label class="field"><span class="sr-only">answer</span><input id="guidedAns" value="' + esc(guidedAnswers[q.id] || '') + '" placeholder="打一句，或者撳下面範例"></label>' +
+          '<label class="field"><span class="sr-only">answer</span><input id="guidedAns" value="' + esc(guidedAnswers[q.id] || '') + t('ui.guidedPh') +
           '<div>' + q.examples.map(function (e) { return '<button type="button" class="chip" data-example="' + esc(e) + '">' + esc(e) + '</button>'; }).join('') + '</div>' +
           '<div class="btnrow"><button type="button" class="btn" id="guidedVoice">🎙️ ' + esc(t('common.voice')) + '</button>' +
           '<button type="button" class="btn" id="guidedRead">🔊 ' + esc(t('common.read')) + '</button>' +
@@ -381,34 +450,34 @@
           '<button type="button" class="btn primary" id="guidedNext">' + esc(t('common.next')) + '</button></div>';
       } else {
         var idea = Core.guidedToIdea(guidedAnswers);
-        body += '<div class="notice">' + esc(idea || '未有答案，返去答一兩條都得。') + '</div>' +
-          '<div class="btnrow"><button type="button" class="btn" id="guidedRestart">重新答</button>' +
+        body += '<div class="notice">' + esc(idea || t('ui.guidedEmpty')) + '</div>' +
+          t('ui.guidedRestart') +
           '<button type="button" class="btn warm" id="useGuided">' + esc(t('ideas.useThis')) + '</button>' +
-          '<button type="button" class="btn" id="saveGuided">存入想法庫</button></div>';
+          t('ui.saveGuidedBtn');
       }
       body += '</div>';
     } else if (ideaTab === 'improve') {
-      body += '<div class="card"><h2>🔧 SCAMPER 改進想法</h2>' +
-        '<label class="field"><span>原本嘅想法</span><textarea id="scamperBase">' + esc(p ? p.idea : '') + '</textarea></label>' +
+      body += t('ui.scamperTitle') +
+        t('ui.scamperBase') + esc(p ? p.idea : '') + '</textarea></label>' +
         Core.SCAMPER.map(function (s) {
           return '<label class="field"><span>' + esc(s.label) + '：' + esc(s.q) + '</span>' +
-            '<input data-scamper="' + s.id + '" value="' + esc(scamperAnswers[s.id] || '') + '" placeholder="可跳過"></label>';
+            '<input data-scamper="' + s.id + '" value="' + esc(scamperAnswers[s.id] || '') + t('ui.optionalPh');
         }).join('') +
-        '<div class="btnrow"><button type="button" class="btn primary" id="scamperMake">整理成新想法</button></div><div id="scamperOut"></div></div>';
+        t('ui.scamperMake');
     } else {
       var ideas = p ? (p.ideas || []) : loadJSON('oms-ideas', []);
       body += '<div class="card"><h2>📚 ' + esc(t('ideas.library')) + '（' + ideas.length + '）</h2>' +
         (ideas.length ? ideas.map(function (it, i) {
           return '<div class="shot"><p>' + esc(it.text) + '</p><p class="muted small">' +
-            esc(it.tags || '') + '｜鍾意 ' + (it.like || 3) + '/5｜易做 ' + (it.easy || 3) + '/5｜啱觀眾 ' + (it.fit || 3) + '/5</p>' +
+            esc(it.tags || '') + t('ui.scoreLike') + (it.like || 3) + t('ui.scoreEasy') + (it.easy || 3) + t('ui.scoreFit') + (it.fit || 3) + '/5</p>' +
             '<div class="btnrow"><button type="button" class="btn primary" data-useidea="' + i + '">' + esc(t('ideas.useThis')) + '</button>' +
-            '<button type="button" class="btn" data-mergeidea="' + i + '">同下一個合併</button>' +
+            '<button type="button" class="btn" data-mergeidea="' + i + t('ui.mergeNext') +
             '<button type="button" class="btn danger" data-delidea="' + i + '">' + esc(t('common.delete')) + '</button></div></div>';
-        }).join('') : '<p class="muted">未有想法。去抽靈感卡或者答引導問題，存低之後喺度揀。</p>') + '</div>';
+        }).join('') : t('ui.ideasEmpty')) + '</div>';
     }
     if (advanced()) {
-      body += '<div class="card"><h2>🎓 創意技法庫（進階）</h2><p class="muted">SCAMPER、故事圈、英雄旅程、起承轉合、AIDA 廣告結構、受眾同理心圖。開頭 3 秒鈎子：用問題、反差或者結果先行留住觀眾。</p>' +
-        '<div class="btnrow"><button type="button" class="btn" id="hookGen">生成鈎子／標題</button></div><div id="hookOut"></div></div>';
+      body += t('ui.techniques') +
+        t('ui.hookGen');
     }
     return body;
   }
@@ -422,14 +491,14 @@
     if (!text) return;
     var store = ideaStore();
     store.list.unshift({ id: Core.uid('idea'), text: text, tags: '', like: 3, easy: 3, fit: 3, createdAt: new Date().toISOString() });
-    store.save(); toast('已存入想法庫');
+    store.save(); toast(t('ui.ideaSaved'));
   }
   function useIdea(text) {
     var p = project();
     if (!p) { startWizard(); wiz.draft.idea = text; wiz.step = 3; render(); return; }
     p.idea = text; p.ideaSource = '創意工坊';
     buildProjectContent(p);
-    view = 'studio'; studioStep = 1; render(); toast('想法已帶入製作流程');
+    view = 'studio'; studioStep = 1; render(); toast(t('ui.ideaUsed'));
   }
   function bindIdeas() {
     $$('[data-ideatab]').forEach(function (b) { b.addEventListener('click', function () { ideaTab = b.dataset.ideatab; render(); }); });
@@ -457,10 +526,10 @@
       var base = $('#scamperBase').value.trim();
       var extras = Core.SCAMPER.filter(function (s) { return scamperAnswers[s.id]; })
         .map(function (s) { return s.label + '：' + scamperAnswers[s.id]; }).join('；');
-      var text = base + (extras ? '（改進版——' + extras + '）' : '');
+      var text = base + (extras ? t('ui.improvedVer') + extras + '）' : '');
       $('#scamperOut').innerHTML = '<div class="notice">' + esc(text) + '</div>' +
         '<div class="btnrow"><button type="button" class="btn warm" id="useScamper">' + esc(t('ideas.useThis')) + '</button>' +
-        '<button type="button" class="btn" id="saveScamper">存入想法庫（保留原版）</button></div>';
+        t('ui.saveScamperBtn');
       $('#useScamper').addEventListener('click', function () { useIdea(text); });
       $('#saveScamper').addEventListener('click', function () { saveIdea(text); });
     });
@@ -471,11 +540,11 @@
     $$('[data-mergeidea]').forEach(function (b) { b.addEventListener('click', function () {
       var store = ideaStore(), i = Number(b.dataset.mergeidea);
       if (store.list[i + 1]) { store.list[i].text += ' ＋ ' + store.list[i + 1].text; store.list.splice(i + 1, 1); store.save(); render(); }
-      else toast('冇下一個想法可以合併');
+      else toast(t('ui.noMerge'));
     }); });
     var hook = $('#hookGen'); if (hook) hook.addEventListener('click', function () {
-      var idea = (project() && project().idea) || '呢個故事';
-      $('#hookOut').innerHTML = '<div class="notice">鈎子：<br>1. 你估唔估到結局？' + esc(idea) + '<br>2. 三秒睇到最重要一幕<br>3. 如果係你，你會點揀？<br>標題：' + esc(idea.slice(0, 18)) + '｜完整版</div>';
+      var idea = (project() && project().idea) || t('ui.thisStory');
+      $('#hookOut').innerHTML = t('ui.hook1') + esc(idea) + t('ui.hook2') + esc(idea.slice(0, 18)) + t('ui.fullVersion');
     });
   }
 
@@ -493,7 +562,7 @@
   }
   function viewStudio() {
     var p = project();
-    if (!p) return '<h1>' + esc(t('nav.create')) + '</h1><div class="card"><p>未有項目。撳下面開始引導，逐步問你，唔使填空白表單。</p>' +
+    if (!p) return '<h1>' + esc(t('nav.create')) + t('ui.noProject') +
       '<div class="btnrow"><button type="button" class="btn primary" id="studioStart">' + esc(t('home.guide')) + '</button></div></div>';
     var steps = studioSteps(p);
     if (studioStep >= steps.length) studioStep = steps.length - 1;
@@ -503,10 +572,10 @@
         return '<button type="button" data-step="' + i + '"' + (i === studioStep ? ' aria-current="step"' : '') + '>' + (i + 1) + '. ' + esc(s.label) + '</button>';
       }).join('') + '</div>' +
       '<div class="btnrow"><button type="button" class="btn" data-switch-output="image">🖼️ ' + esc(t('image.only')) + '</button>' +
-      '<button type="button" class="btn" data-switch-output="video">🎬 製作影片</button>' +
-      '<button type="button" class="btn" data-switch-output="both">🖼️🎬 圖片加影片</button></div>' +
+      t('ui.switchVideo') +
+      t('ui.switchBoth') +
       (missing.length && steps[studioStep].id !== 'brief'
-        ? '<div class="notice warnbox"><strong>補充資料引導：</strong>' + esc(missing[0].q) +
+        ? t('ui.missingGuide') + esc(missing[0].q) +
           '<div class="btnrow">' + missing[0].examples.map(function (e) { return '<button type="button" class="chip" data-fill-missing="' + esc(e) + '">' + esc(e) + '</button>'; }).join('') + '</div></div>'
         : '');
     var body = '';
@@ -543,13 +612,13 @@
         return '<option value="' + s.id + '"' + (p.brief.style === s.id ? ' selected' : '') + '>' + esc(s.label) + '</option>'; }).join('') + '</select></label>' +
       '<label class="field"><span>' + esc(t('field.aspect')) + '</span><select id="pAspect">' + Core.ASPECTS.map(function (a) {
         return '<option value="' + a.id + '"' + (p.brief.aspect === a.id ? ' selected' : '') + '>' + esc(a.label) + '</option>'; }).join('') + '</select></label>' +
-      '<div class="btnrow"><button type="button" class="btn primary" id="rebuildContent">按需求重新生成</button>' +
+      t('ui.rebuild') +
       (p.outputType !== 'image' ? '<button type="button" class="btn warm" id="oneClickBtn">⚡ ' + esc(t('home.oneclick')) + '</button>' : '') + '</div></div>';
   }
   function stepScript(p) {
     return '<div class="card"><h2>' + esc(t('step.script')) + '</h2>' +
-      '<p class="muted">廣東話旁白、繁體字幕。逐場可改，總長 ' + Core.fmtTime(Core.totalDuration(p.scenes)) +
-      '（目標 ' + Core.fmtTime(p.brief.durationSec) + '）。</p>' +
+      t('ui.scriptNote') + Core.fmtTime(Core.totalDuration(p.scenes)) +
+      t('ui.targetPre') + Core.fmtTime(p.brief.durationSec) + '）。</p>' +
       p.scenes.map(function (s, i) {
         return '<div class="shot"><strong>' + esc(s.title) + '</strong>' +
           '<label class="field"><span>' + esc(t('field.sceneDesc')) + '</span><textarea data-scene-desc="' + i + '">' + esc(s.desc) + '</textarea></label>' +
@@ -558,33 +627,33 @@
           '<div class="btnrow"><button type="button" class="btn" data-speak-scene="' + i + '">🔊 ' + esc(t('common.read')) + '</button>' +
           '<button type="button" class="btn" data-del-scene="' + i + '">' + esc(t('common.delete')) + '</button></div></div>';
       }).join('') +
-      '<div class="btnrow"><button type="button" class="btn" id="addScene">＋ 加一場</button>' +
-      '<button type="button" class="btn" id="regenScript">' + esc(t('common.regen')) + '成個劇本</button>' +
-      (!isChild() ? '<button type="button" class="btn" id="aiScript">🤖 用 AI 優化劇本（自帶 Key）</button>' : '') + '</div>' +
+      t('ui.addScene') +
+      '<button type="button" class="btn" id="regenScript">' + esc(t('common.regen')) + t('ui.wholeScript') +
+      (!isChild() ? t('ui.aiScript') : '') + '</div>' +
       '<div id="aiScriptOut"></div></div>';
   }
   function stepCharacters(p) {
     return '<div class="card"><h2>' + esc(t('step.characters')) + '</h2>' +
-      '<p class="muted">角色卡加畫風鎖定，令每個鏡頭嘅角色唔變樣。風格：' + esc(Core.styleById(p.brief.style).label) + '</p>' +
+      t('ui.charNote') + esc(Core.styleById(p.brief.style).label) + '</p>' +
       p.characters.map(function (c, i) {
         return '<div class="shot"><label class="field"><span>' + esc(t('field.charName')) + '</span><input data-char-name="' + i + '" value="' + esc(c.name) + '"></label>' +
           '<label class="field"><span>' + esc(t('field.charLook')) + '</span><textarea data-char-look="' + i + '">' + esc(c.look) + '</textarea></label>' +
           (advanced() ? '<label class="field"><span>' + esc(t('field.charToken')) + '</span><textarea data-char-token="' + i + '">' + esc(c.token) + '</textarea></label>' : '') +
           '</div>';
       }).join('') +
-      '<div class="btnrow"><button type="button" class="btn" id="addChar">＋ 加角色</button>' +
-      '<button type="button" class="btn primary" id="applyChars">套用到分鏡提示詞</button></div></div>';
+      t('ui.addChar') +
+      t('ui.applyChars');
   }
   function stepStoryboard(p) {
     return '<div class="card"><h2>' + esc(t('step.storyboard')) + '</h2>' +
-      '<p class="muted">共 ' + p.shots.length + ' 鏡，總長 ' + Core.fmtTime(Core.totalDuration(p.shots)) + '。</p>' +
+      t('ui.shotsTotalPre') + p.shots.length + t('ui.shotsTotalMid') + Core.fmtTime(Core.totalDuration(p.shots)) + '。</p>' +
       (advanced() ? '<div class="timeline">' + p.shots.map(function (s, i) {
-        return '<div class="segbar" style="flex-grow:' + s.durationSec + '">鏡' + (i + 1) + '<br>' + s.durationSec + 's</div>';
+        return '<div class="segbar" style="flex-grow:' + s.durationSec + t('ui.shotShort') + (i + 1) + '<br>' + s.durationSec + 's</div>';
       }).join('') + '</div>' : '') +
       p.shots.map(function (s, i) {
         var recs = Core.recommendPlatforms(s, p);
-        return '<div class="shot"><strong>鏡 ' + (i + 1) + '｜' + esc(s.title) + '</strong>' +
-          (s.imageData ? '<img class="thumb" alt="分鏡圖" src="' + s.imageData + '">' : '') +
+        return t('ui.shotPre') + (i + 1) + '｜' + esc(s.title) + '</strong>' +
+          (s.imageData ? t('ui.storyboardAlt') + s.imageData + '">' : '') +
           '<label class="field"><span>' + esc(t('field.shotDesc')) + '</span><textarea data-shot-desc="' + i + '">' + esc(s.desc) + '</textarea></label>' +
           '<label class="field"><span>' + esc(t('field.subtitle')) + '</span><input data-shot-sub="' + i + '" value="' + esc(s.subtitle) + '"></label>' +
           '<label class="field"><span>' + esc(t('field.seconds')) + '</span><input type="number" min="2" max="30" data-shot-dur="' + i + '" value="' + s.durationSec + '"></label>' +
@@ -592,35 +661,35 @@
             return '<option ' + (s.camera === c ? 'selected' : '') + '>' + esc(c) + '</option>'; }).join('') + '</select></label>' +
           '<label class="field"><span>' + esc(t('field.transition')) + '</span><select data-shot-trans="' + i + '">' + Core.TRANSITIONS.map(function (c) {
             return '<option ' + (s.transition === c ? 'selected' : '') + '>' + esc(c) + '</option>'; }).join('') + '</select></label>' +
-          (advanced() ? '<details><summary>提示詞（進階）</summary>' +
+          (advanced() ? t('ui.promptsAdv') +
             '<label class="field"><span>' + esc(t('field.promptImage')) + '</span><textarea data-shot-ip="' + i + '">' + esc(s.imagePrompt) + '</textarea></label>' +
             '<label class="field"><span>' + esc(t('field.promptVideo')) + '</span><textarea data-shot-vp="' + i + '">' + esc(s.videoPrompt) + '</textarea></label>' +
             '<label class="field"><span>' + esc(t('field.promptNegative')) + '</span><textarea data-shot-neg="' + i + '">' + esc(s.negative) + '</textarea></label>' +
             '<label class="field"><span>seed</span><input type="number" data-shot-seed="' + i + '" value="' + s.seed + '"></label>' +
-            '<div class="btnrow"><button type="button" class="btn" data-copy-prompt="' + i + '">' + esc(t('common.copy')) + '提示詞</button></div></details>' : '') +
-          '<p class="muted small">平台推薦：' + recs.map(function (r) { return '<strong>' + esc(r.name) + '</strong>（' + esc(r.reason) + '）'; }).join('；') + '</p>' +
-          '<div class="btnrow"><button type="button" class="btn" data-move-shot="' + i + ':-1">↑ 上移</button>' +
-          '<button type="button" class="btn" data-move-shot="' + i + ':1">↓ 下移</button>' +
+            '<div class="btnrow"><button type="button" class="btn" data-copy-prompt="' + i + '">' + esc(t('common.copy')) + t('ui.promptSuffix') : '') +
+          t('ui.platformRec') + recs.map(function (r) { return '<strong>' + esc(r.name) + '</strong>（' + esc(r.reason) + '）'; }).join('；') + '</p>' +
+          '<div class="btnrow"><button type="button" class="btn" data-move-shot="' + i + t('ui.moveUp') +
+          '<button type="button" class="btn" data-move-shot="' + i + t('ui.moveDown') +
           '<button type="button" class="btn danger" data-del-shot="' + i + '">' + esc(t('common.delete')) + '</button></div></div>';
       }).join('') +
-      '<div class="btnrow"><button type="button" class="btn" id="addShot">＋ 加一鏡</button>' +
-      '<button type="button" class="btn" id="copyAllPrompts">' + esc(t('common.copy')) + '全部提示詞</button></div></div>';
+      t('ui.addShot') +
+      '<button type="button" class="btn" id="copyAllPrompts">' + esc(t('common.copy')) + t('ui.allPrompts');
   }
   function imageItemCard(p, item, i, kind) {
     return '<div class="shot imgitem"><strong>' + esc(item.title) + '</strong>' +
-      (item.imageData ? '<img class="thumb" alt="' + esc(item.title) + '" src="' + item.imageData + '">' : '<p class="muted">未有圖</p>') +
-      '<p class="muted small">' + esc(item.imageSource === 'ai' ? 'AI 生成（自帶 Key）' : item.imageSource === 'upload' ? '自己上載' : '本機插圖生成') + '</p>' +
+      (item.imageData ? '<img class="thumb" alt="' + esc(item.title) + '" src="' + item.imageData + '">' : t('ui.noImage')) +
+      '<p class="muted small">' + esc(item.imageSource === 'ai' ? t('ui.srcAi') : item.imageSource === 'upload' ? t('ui.srcUpload') : t('ui.srcLocal')) + '</p>' +
       '<label class="field"><span>' + esc(t('field.shotDesc')) + '</span><textarea data-item-desc="' + kind + ':' + i + '">' + esc(item.desc) + '</textarea></label>' +
       (kind === 'image' ? '<label class="field"><span>' + esc(t('field.imageText')) + '</span><input data-item-text="' + i + '" value="' + esc(item.text || '') + '"></label>' : '') +
       '<label class="field"><span>' + esc(t('field.colorGrade')) + '</span><select data-item-filter="' + kind + ':' + i + '">' +
-      [['none', '原色'], ['film', '電影'], ['fresh', '清新'], ['retro', '懷舊'], ['vivid', '鮮豔'], ['bw', '黑白']].map(function (f) {
+      [['none', t('ui.filterNone')], ['film', t('ui.filterFilm')], ['fresh', t('ui.filterFresh')], ['retro', t('ui.filterRetro')], ['vivid', t('ui.filterVivid')], ['bw', t('ui.filterBw')]].map(function (f) {
         return '<option value="' + f[0] + '"' + (item.filter === f[0] ? ' selected' : '') + '>' + f[1] + '</option>'; }).join('') + '</select></label>' +
       (advanced() ? '<label class="field"><span>' + esc(t('field.brightness')) + ' ' + item.brightness + '</span><input type="range" min="50" max="150" data-item-bright="' + kind + ':' + i + '" value="' + item.brightness + '"></label>' +
         '<label class="field"><span>' + esc(t('field.contrast')) + ' ' + item.contrast + '</span><input type="range" min="50" max="150" data-item-contrast="' + kind + ':' + i + '" value="' + item.contrast + '"></label>' +
         '<label class="field"><span>' + esc(t('field.saturate')) + ' ' + item.saturate + '</span><input type="range" min="0" max="200" data-item-sat="' + kind + ':' + i + '" value="' + item.saturate + '"></label>' +
-        '<details><summary>提示詞（進階）</summary><pre>' + esc(item.imagePrompt) + '</pre></details>' : '') +
+        t('ui.promptAdvPre') + esc(item.imagePrompt) + '</pre></details>' : '') +
       '<div class="btnrow">' +
-      '<button type="button" class="btn" data-gen-local="' + kind + ':' + i + '">🎨 本機生成／換一款</button>' +
+      '<button type="button" class="btn" data-gen-local="' + kind + ':' + i + t('ui.genLocalOne') +
       (!isChild() ? '<button type="button" class="btn" data-gen-ai="' + kind + ':' + i + '">🤖 ' + esc(t('image.aiGenerate')) + '</button>' : '') +
       '<label class="btn">📤 ' + esc(t('image.upload')) + '<input type="file" accept="image/*" hidden data-upload="' + kind + ':' + i + '"></label>' +
       (item.imageData ? '<a class="btn" download="' + esc(item.title) + '.png" href="' + item.imageData + '">⬇ PNG</a>' : '') +
@@ -632,8 +701,8 @@
     var kind = isImage ? 'image' : 'shot';
     return '<div class="card"><h2>' + esc(t('step.visuals')) + '</h2>' +
       '<div class="notice">' + esc(t('image.localNote')) + '</div>' +
-      '<div class="btnrow"><button type="button" class="btn primary" id="genAllLocal">🎨 全部本機生成</button>' +
-      (!isChild() ? '<button type="button" class="btn" id="genAllAi">🤖 全部 AI 生圖（批量）</button>' : '') +
+      t('ui.genAllLocal') +
+      (!isChild() ? t('ui.genAllAi') : '') +
       (isImage ? '<button type="button" class="btn warm" id="downloadZip">⬇ ' + esc(t('image.downloadAll')) + '</button>' +
         '<button type="button" class="btn" id="toVideo">🎬 ' + esc(t('image.makeVideo')) + '</button>' : '') +
       '</div><div id="batchMsg"></div>' +
@@ -642,21 +711,21 @@
   function stepAudio(p) {
     return '<div class="card"><h2>' + esc(t('step.audio')) + '</h2>' +
       '<label class="field"><span>' + esc(t('field.music')) + '</span><select id="musicType">' +
-      [['generated', '本機生成配樂（無版權問題）'], ['upload', '上載自己音樂'], ['none', '無音樂']].map(function (m) {
+      [['generated', t('ui.musicGen')], ['upload', t('ui.musicUploadOpt')], ['none', t('ui.musicNone')]].map(function (m) {
         return '<option value="' + m[0] + '"' + (p.settings.music === m[0] ? ' selected' : '') + '>' + m[1] + '</option>'; }).join('') + '</select></label>' +
       '<label class="field"><span>' + esc(t('field.musicMood')) + '</span><select id="musicMood">' +
-      [['warm', '溫暖'], ['happy', '開心'], ['calm', '平靜'], ['film', '電影感']].map(function (m) {
+      [['warm', t('ui.moodWarm')], ['happy', t('ui.moodHappy')], ['calm', t('ui.moodCalm')], ['film', t('ui.moodFilm')]].map(function (m) {
         return '<option value="' + m[0] + '"' + (p.settings.musicMood === m[0] ? ' selected' : '') + '>' + m[1] + '</option>'; }).join('') + '</select></label>' +
       '<label class="field"><span>' + esc(t('field.musicUpload')) + '</span><input type="file" id="musicFile" accept="audio/*"></label>' +
       '<label class="field"><span><input type="checkbox" id="subtitlesOn" style="width:auto" ' + (p.settings.subtitles ? 'checked' : '') + '> ' + esc(t('field.subtitlesOn')) + '</span></label>' +
-      '<h3>逐鏡旁白</h3><p class="muted">可以錄自己聲音逐鏡錄，或者用朗讀預覽。錄音只存喺呢部裝置嘅今次工作階段。</p>' +
+      t('ui.voiceNote') +
       p.shots.map(function (s, i) {
-        return '<div class="shot"><strong>鏡 ' + (i + 1) + '</strong><p>' + esc(s.narration) + '</p>' +
-          '<div class="btnrow"><button type="button" class="btn" data-speak-shot="' + i + '">🔊 朗讀預覽</button>' +
-          '<button type="button" class="btn" data-record-shot="' + i + '">🎙️ 錄旁白</button>' +
-          '<span class="muted" data-record-status="' + i + '">' + (narrationBlobs[s.id] ? '✅ 已錄' : '') + '</span></div></div>';
+        return t('ui.shotPre') + (i + 1) + '</strong><p>' + esc(s.narration) + '</p>' +
+          '<div class="btnrow"><button type="button" class="btn" data-speak-shot="' + i + t('ui.readPreview') +
+          '<button type="button" class="btn" data-record-shot="' + i + t('ui.recordVoice') +
+          '<span class="muted" data-record-status="' + i + '">' + (narrationBlobs[s.id] ? t('ui.recorded') : '') + '</span></div></div>';
       }).join('') +
-      '<div class="btnrow"><button type="button" class="btn" id="downloadSrt">⬇ SRT 字幕</button></div></div>';
+      t('ui.dlSrt');
   }
   var narrationBlobs = {}, musicBuffer = null, lastVideo = null, renderSignal = null;
   function stepVideo(p) {
@@ -664,40 +733,41 @@
     var mime = Engine.pickMimeType();
     return '<div class="card"><h2>' + esc(t('step.video')) + '</h2>' +
       '<h3>' + esc(t('video.precheck')) + '</h3><dl class="kv">' +
-      '<dt>鏡數</dt><dd>' + p.shots.length + '</dd><dt>總長</dt><dd>' + Core.fmtTime(Core.totalDuration(p.shots) + 4) + '（連標題片尾）</dd>' +
-      '<dt>未有圖嘅鏡</dt><dd>' + missingImg + (missingImg ? '（會用本機插圖補上）' : '') + '</dd>' +
-      '<dt>音樂</dt><dd>' + esc(p.settings.music) + '</dd>' +
-      '<dt>輸出格式</dt><dd>' + esc(mime ? mime.split(';')[0] : '呢部瀏覽器唔支援 MediaRecorder') + '</dd></dl>' +
-      '<p class="muted small">' + esc(t('video.formatNote')) + '渲染時間大約等於片長，請保持頁面開啟。</p>' +
+      t('ui.shotCount') + p.shots.length + t('ui.totalLen') + Core.fmtTime(Core.totalDuration(p.shots) + 4) + t('ui.withTitles') +
+      t('ui.missingShots') + missingImg + (missingImg ? t('ui.localFill') : '') + '</dd>' +
+      t('ui.musicDt') + esc(p.settings.music) + '</dd>' +
+      t('ui.formatDt') + esc(mime ? mime.split(';')[0] : t('ui.noRecorder')) + '</dd></dl>' +
+      '<p class="muted small">' + esc(t('video.formatNote')) + t('ui.renderTime') +
       '<div class="btnrow"><button type="button" class="btn primary" id="renderBtn">🎬 ' + esc(t('video.render')) + '</button>' +
-      '<button type="button" class="btn danger" id="renderCancel" hidden>取消</button></div>' +
+      t('ui.cancelBtn') +
       '<div class="progress" hidden id="renderProgressWrap"><i id="renderProgress" style="width:0%"></i></div>' +
       '<p id="renderStatus" class="muted"></p><div id="videoOut">' +
       (lastVideo && lastVideo.projectId === p.id
         ? '<p>' + esc(t('video.done')) + '</p><video class="preview" controls src="' + lastVideo.url + '"></video>' +
-          '<div class="btnrow"><a class="btn primary" download="' + esc(p.name) + '.' + lastVideo.ext + '" href="' + lastVideo.url + '">⬇ 下載影片（' + lastVideo.ext.toUpperCase() + '）</a></div>'
+          '<div class="btnrow"><a class="btn primary" download="' + esc(p.name) + '.' + lastVideo.ext + '" href="' + lastVideo.url + t('ui.dlVideoPre') + lastVideo.ext.toUpperCase() + '）</a></div>'
         : '') + '</div></div>';
   }
   function stepExport(p) {
     var items = p.outputType === 'image' ? p.imageItems : p.shots;
     return '<div class="card"><h2>' + esc(t('step.export')) + '</h2>' +
       '<div class="btnrow">' +
-      '<button type="button" class="btn primary" id="expZip">⬇ 圖片 ZIP（' + items.length + ' 張）</button>' +
-      '<button type="button" class="btn" id="expCover">⬇ 封面圖 PNG</button>' +
-      (p.outputType !== 'image' ? '<button type="button" class="btn" id="expSrt">⬇ SRT 字幕</button>' +
-        '<button type="button" class="btn" id="expCsv">⬇ CSV 分鏡表</button>' : '') +
-      '<button type="button" class="btn" id="expMd">⬇ 製作包 Markdown</button>' +
-      '<button type="button" class="btn" id="expJson">⬇ 項目 JSON（不含 Key）</button></div>' +
+      t('ui.expZipPre') + items.length + t('ui.imagesSuffix') +
+      t('ui.expCover') +
+      (p.outputType !== 'image' ? t('ui.expSrt') +
+        t('ui.expCsv') : '') +
+      t('ui.expMd') +
+      t('ui.expJson') +
       (p.outputType === 'image' ? '<div class="btnrow"><button type="button" class="btn warm" id="toVideo2">🎬 ' + esc(t('image.makeVideo')) + '</button></div>' : '') +
-      '<h3>發布草稿</h3><div class="notice">標題：' + esc(p.name) + '<br>簡介：' + esc(p.idea) +
-      '<br>Hashtag：#一站式製作中心 #' + esc(p.brief.purpose) + ' #香港創作</div>' +
-      '<h3>QC 檢查清單</h3><ul><li>角色跨鏡頭一致？</li><li>字幕同旁白同步？</li><li>音樂／圖片版權確認？</li>' +
-      '<li>比例啱發布平台？</li><li>AI 生成內容有冇需要披露？</li></ul>' +
-      (advanced() ? '<h3>互通匯出（進階）</h3><div class="btnrow">' +
-        '<button type="button" class="btn" data-interop="comfy">ComfyUI 提示詞包</button>' +
-        '<button type="button" class="btn" data-interop="mpt">MoneyPrinterTurbo 設定</button>' +
+      t('ui.publishDraft') + esc(p.name) + t('ui.descPre') + esc(p.idea) +
+      t('ui.hashtagPre') + esc(p.brief.purpose) + t('ui.hashtagPost') +
+      t('ui.qc1') +
+      t('ui.qc2') +
+      uploadGuideHtml(p) +
+      (advanced() ? t('ui.interop') +
+        t('ui.interopComfy') +
+        t('ui.interopMpt') +
         '<button type="button" class="btn" data-interop="remotion">Remotion props</button>' +
-        '<button type="button" class="btn" data-interop="ffmpeg">FFmpeg 指令</button></div>' +
+        t('ui.interopFfmpeg') +
         '<label class="field"><span>' + esc(t('field.unitPrice')) + '</span>' +
         '<input type="number" id="unitPrice" min="0" step="0.01" value="0"></label><p id="costOut" class="muted"></p>' +
         '<pre id="interopOut" hidden></pre>' : '') +
@@ -715,7 +785,7 @@
     var files = items.filter(function (it) { return it.imageData; }).map(function (it, i) {
       return { name: (i + 1) + '-' + it.title.replace(/[\\/:*?"<>|]/g, '_') + '.png', data: Core.dataUrlToBytes(it.imageData) };
     });
-    if (!files.length) { toast('未有圖片可以打包'); return; }
+    if (!files.length) { toast(t('ui.noImagesZip')); return; }
     download(p.name + '-images.zip', new Blob([Core.makeZip(files)], { type: 'application/zip' }));
   }
   function collectStudio() {
@@ -766,7 +836,7 @@
       collectStudio(); p.outputType = b.dataset.switchOutput;
       if (p.outputType !== 'image' && !p.shots.length) buildProjectContent(p);
       if (p.outputType !== 'video' && !p.imageItems.length) { p.imageItems = Core.imageItemsFromIdea(p); p.imageItems.forEach(function (it) { genLocalImage(p, it); }); }
-      saveProjects(); studioStep = 0; render(); toast('已切換輸出類型，內容保留');
+      saveProjects(); studioStep = 0; render(); toast(t('ui.switchedOutput'));
     }); });
     $$('[data-fill-missing]').forEach(function (b) { b.addEventListener('click', function () {
       if (!p.idea) p.idea = b.dataset.fillMissing; else if (!p.brief.audience) p.brief.audience = b.dataset.fillMissing;
@@ -776,10 +846,10 @@
     var next = $('#stepNext'); if (next) next.addEventListener('click', function () { collectStudio(); studioStep++; render(); });
     var iv = $('#ideaVoice'); if (iv) iv.addEventListener('click', function () { listen(function (txt) { $('#pIdea').value = txt; }); });
     var gw = $('#goWorkshop'); if (gw) gw.addEventListener('click', function () { collectStudio(); view = 'ideas'; render(); });
-    var rb = $('#rebuildContent'); if (rb) rb.addEventListener('click', function () { collectStudio(); buildProjectContent(p); render(); toast('已按需求重新生成'); });
+    var rb = $('#rebuildContent'); if (rb) rb.addEventListener('click', function () { collectStudio(); buildProjectContent(p); render(); toast(t('ui.regenerated')); });
     var oc = $('#oneClickBtn'); if (oc) oc.addEventListener('click', function () { collectStudio(); buildProjectContent(p); oneClickRender(); });
     var addScene = $('#addScene'); if (addScene) addScene.addEventListener('click', function () {
-      collectStudio(); p.scenes.push({ id: Core.uid('scene'), title: '新一場', desc: '', narration: '', subtitle: '', durationSec: 5 }); saveProjects(); render();
+      collectStudio(); p.scenes.push({ id: Core.uid('scene'), title: t('ui.newScene'), desc: '', narration: '', subtitle: '', durationSec: 5 }); saveProjects(); render();
     });
     $$('[data-del-scene]').forEach(function (b) { b.addEventListener('click', function () { collectStudio(); p.scenes.splice(Number(b.dataset.delScene), 1); saveProjects(); render(); }); });
     $$('[data-speak-scene]').forEach(function (b) { b.addEventListener('click', function () { speak(p.scenes[Number(b.dataset.speakScene)].narration); }); });
@@ -788,23 +858,23 @@
       p.shots.forEach(function (s) { genLocalImage(p, s); }); saveProjects(); render();
     });
     var aiS = $('#aiScript'); if (aiS) aiS.addEventListener('click', function () {
-      if (!keyForRole('編劇')) { toast('未有編劇 Key，去 AI Key 中心加，或者繼續用本機劇本'); return; }
+      if (!keyForRole('編劇')) { toast(t('ui.noScriptKey')); return; }
       if (!confirm(t('keys.costWarn'))) return;
-      $('#aiScriptOut').innerHTML = '<p class="muted">AI 思考緊…</p>';
-      aiChat('編劇', '你係編劇。請將以下劇本優化，保留廣東話旁白同繁體字幕，逐場輸出。想法：' + p.idea + '\n' +
+      $('#aiScriptOut').innerHTML = t('ui.aiThinking');
+      aiChat('編劇', t('ui.aiScriptPrompt') + p.idea + '\n' +
         p.scenes.map(function (s) { return s.title + '：' + s.narration; }).join('\n'))
         .then(function (txt) {
-          $('#aiScriptOut').innerHTML = '<div class="notice"><strong>AI 建議（預覽，未套用）</strong><pre style="white-space:pre-wrap;background:none;color:inherit">' + esc(txt) + '</pre></div>';
+          $('#aiScriptOut').innerHTML = t('ui.aiSuggestion') + esc(txt) + '</pre></div>';
         })
         .catch(function () { $('#aiScriptOut').innerHTML = '<div class="notice warnbox">' + esc(t('error.aiFailed')) + '</div>'; });
     });
     var addChar = $('#addChar'); if (addChar) addChar.addEventListener('click', function () {
-      collectStudio(); p.characters.push({ id: Core.uid('char'), name: '新角色', look: '', token: 'consistent character design' }); saveProjects(); render();
+      collectStudio(); p.characters.push({ id: Core.uid('char'), name: t('ui.newChar'), look: '', token: 'consistent character design' }); saveProjects(); render();
     });
     var applyChars = $('#applyChars'); if (applyChars) applyChars.addEventListener('click', function () {
       collectStudio();
       p.shots.forEach(function (s) { var pr = Core.buildPrompts(p, s); s.imagePrompt = pr.imagePrompt; s.videoPrompt = pr.videoPrompt; s.negative = pr.negative; });
-      saveProjects(); toast('已套用到分鏡提示詞');
+      saveProjects(); toast(t('ui.appliedChars'));
     });
     $$('[data-del-shot]').forEach(function (b) { b.addEventListener('click', function () { collectStudio(); p.shots.splice(Number(b.dataset.delShot), 1); saveProjects(); render(); }); });
     $$('[data-move-shot]').forEach(function (b) { b.addEventListener('click', function () {
@@ -814,7 +884,7 @@
     }); });
     var addShot = $('#addShot'); if (addShot) addShot.addEventListener('click', function () {
       collectStudio();
-      var s = { id: Core.uid('shot'), title: '新鏡頭', desc: p.idea, narration: '', subtitle: '', durationSec: 4,
+      var s = { id: Core.uid('shot'), title: t('ui.newShot'), desc: p.idea, narration: '', subtitle: '', durationSec: 4,
         camera: Core.CAMERAS[0], transition: '淡入淡出', seed: Math.floor(Math.random() * 100000), imageData: '', imageSource: '',
         filter: 'none', brightness: 100, contrast: 100, saturate: 100, sceneType: Core.sceneTypeFor(p.idea).scene };
       var pr = Core.buildPrompts(p, s); s.imagePrompt = pr.imagePrompt; s.videoPrompt = pr.videoPrompt; s.negative = pr.negative;
@@ -824,7 +894,7 @@
       navigator.clipboard.writeText(p.shots[Number(b.dataset.copyPrompt)].imagePrompt); toast(t('common.copied'));
     }); });
     var cap = $('#copyAllPrompts'); if (cap) cap.addEventListener('click', function () {
-      navigator.clipboard.writeText(p.shots.map(function (s, i) { return '鏡' + (i + 1) + '：' + s.imagePrompt; }).join('\n')); toast(t('common.copied'));
+      navigator.clipboard.writeText(p.shots.map(function (s, i) { return t('ui.shotWord') + (i + 1) + '：' + s.imagePrompt; }).join('\n')); toast(t('common.copied'));
     });
     /* visuals */
     function refreshItem(kind, i) { genLocalImage(p, itemList(p, kind)[i]); saveProjects(); render(); }
@@ -838,13 +908,13 @@
     $$('[data-gen-ai]').forEach(function (b) { b.addEventListener('click', function () {
       collectStudio(); var parts = b.dataset.genAi.split(':'), kind = parts[0], i = Number(parts[1]);
       var item = itemList(p, kind)[i];
-      if (!keyForRole('畫面生成')) { toast('未有畫面生成 Key，去 AI Key 中心加，或者用本機生成'); return; }
+      if (!keyForRole('畫面生成')) { toast(t('ui.noImageKey')); return; }
       if (!confirm(t('keys.costWarn'))) return;
       var msg = document.querySelector('[data-item-msg="' + kind + ':' + i + '"]');
-      if (msg) msg.innerHTML = '<p class="muted">AI 生圖中…</p>';
+      if (msg) msg.innerHTML = t('ui.aiImageBusy');
       var old = item.imageData;
       aiImage(item.imagePrompt, p.brief.aspect).then(function (url) {
-        item.imageData = url; item.imageSource = 'ai'; saveProjects(); render(); toast('AI 圖生成完成');
+        item.imageData = url; item.imageSource = 'ai'; saveProjects(); render(); toast(t('ui.aiImageDone'));
       }).catch(function () {
         item.imageData = old;
         if (msg) msg.innerHTML = '<div class="notice warnbox">' + esc(t('error.aiFailed')) + '</div>';
@@ -875,21 +945,21 @@
     var gal = $('#genAllLocal'); if (gal) gal.addEventListener('click', function () {
       collectStudio();
       var items = p.outputType === 'image' ? p.imageItems : p.shots;
-      items.forEach(function (it) { genLocalImage(p, it); }); saveProjects(); render(); toast('全部本機生成完成');
+      items.forEach(function (it) { genLocalImage(p, it); }); saveProjects(); render(); toast(t('ui.localAllDone'));
     });
     var gaa = $('#genAllAi'); if (gaa) gaa.addEventListener('click', function () {
       collectStudio();
-      if (!keyForRole('畫面生成')) { toast('未有畫面生成 Key'); return; }
+      if (!keyForRole('畫面生成')) { toast(t('ui.noImageKeyShort')); return; }
       var items = p.outputType === 'image' ? p.imageItems : p.shots;
-      if (!confirm(t('keys.costWarn') + '（共 ' + items.length + ' 張）')) return;
+      if (!confirm(t('keys.costWarn') + t('ui.totalPre') + items.length + t('ui.totalPost'))) return;
       var done = 0, failed = 0;
-      $('#batchMsg').innerHTML = '<p class="muted">批量 AI 生圖中 0/' + items.length + '…</p>';
+      $('#batchMsg').innerHTML = t('ui.batchPre') + items.length + '…</p>';
       items.reduce(function (chain, item) {
         return chain.then(function () {
           return aiImage(item.imagePrompt, p.brief.aspect).then(function (url) {
             item.imageData = url; item.imageSource = 'ai'; done++;
           }).catch(function () { failed++; }).then(function () {
-            var m = $('#batchMsg'); if (m) m.innerHTML = '<p class="muted">批量 AI 生圖中 ' + (done + failed) + '/' + items.length + '（成功 ' + done + '，失敗 ' + failed + '，失敗保留本機圖）</p>';
+            var m = $('#batchMsg'); if (m) m.innerHTML = t('ui.batchMid') + (done + failed) + '/' + items.length + t('ui.batchOk') + done + t('ui.batchFail') + failed + t('ui.batchKept');
           });
         });
       }, Promise.resolve()).then(function () { saveProjects(); render(); });
@@ -901,7 +971,7 @@
       if (!p.shots.length) {
         p.scenes = Core.generateScript(p);
         p.shots = p.imageItems.map(function (it, i) {
-          return Object.assign({}, it, { id: Core.uid('shot'), title: '鏡 ' + (i + 1), narration: (p.scenes[i] || {}).narration || '', subtitle: (p.scenes[i] || {}).narration || '' });
+          return Object.assign({}, it, { id: Core.uid('shot'), title: t('ui.shotSpace') + (i + 1), narration: (p.scenes[i] || {}).narration || '', subtitle: (p.scenes[i] || {}).narration || '' });
         });
       }
       saveProjects(); studioStep = studioSteps(p).findIndex(function (s) { return s.id === 'video'; }); render();
@@ -916,14 +986,15 @@
       file.arrayBuffer().then(function (buf) {
         var ctx = new (window.AudioContext || window.webkitAudioContext)();
         return ctx.decodeAudioData(buf);
-      }).then(function (decoded) { musicBuffer = decoded; p.settings.music = 'upload'; saveProjects(); toast('音樂已載入'); })
-        .catch(function () { toast('音樂檔讀取失敗，請換一個檔案'); });
+      }).then(function (decoded) { musicBuffer = decoded; p.settings.music = 'upload'; saveProjects(); toast(t('ui.musicLoaded')); })
+        .catch(function () { toast(t('ui.musicFail')); });
     });
     var ds = $('#downloadSrt'); if (ds) ds.addEventListener('click', function () { collectStudio(); downloadText(p.name + '.srt', Core.buildSRT(p.shots)); });
     /* video */
     var rb2 = $('#renderBtn'); if (rb2) rb2.addEventListener('click', function () { collectStudio(); doRender(p); });
     var rc = $('#renderCancel'); if (rc) rc.addEventListener('click', function () { if (renderSignal) renderSignal.cancelled = true; });
     /* export */
+    bindUploadGuide(p);
     var ez = $('#expZip'); if (ez) ez.addEventListener('click', function () { collectStudio(); imagesZip(p); });
     var ec = $('#expCover'); if (ec) ec.addEventListener('click', function () {
       var item = (p.outputType === 'image' ? p.imageItems[0] : p.shots[0]);
@@ -941,25 +1012,25 @@
     }); });
     var up = $('#unitPrice'); if (up) up.addEventListener('input', function () {
       var n = (p.outputType === 'image' ? p.imageItems.length : p.shots.length);
-      $('#costOut').textContent = '預計 ' + n + ' 次生成 × ' + up.value + ' = ' + Core.estimateCost(n, up.value) + '（貨幣單位由你決定，實際以供應商為準）';
+      $('#costOut').textContent = t('ui.costPre') + n + t('ui.costMid') + up.value + ' = ' + Core.estimateCost(n, up.value) + t('ui.costNote');
     });
   }
   function recordNarration(p, idx, btn) {
-    if (!navigator.mediaDevices || !window.MediaRecorder) { toast('呢部裝置唔支援錄音'); return; }
+    if (!navigator.mediaDevices || !window.MediaRecorder) { toast(t('ui.noRecord')); return; }
     if (btn.dataset.recording) { btn._rec.stop(); return; }
     navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
       var rec = new MediaRecorder(stream), chunks = [];
-      btn._rec = rec; btn.dataset.recording = '1'; btn.textContent = '⏹ 停止錄音';
+      btn._rec = rec; btn.dataset.recording = '1'; btn.textContent = t('ui.stopRecord');
       rec.ondataavailable = function (e) { chunks.push(e.data); };
       rec.onstop = function () {
         stream.getTracks().forEach(function (tr) { tr.stop(); });
         narrationBlobs[p.shots[idx].id] = new Blob(chunks, { type: rec.mimeType });
-        btn.textContent = '🎙️ 錄旁白'; delete btn.dataset.recording;
+        btn.textContent = t('ui.recordBtn'); delete btn.dataset.recording;
         var st = document.querySelector('[data-record-status="' + idx + '"]');
-        if (st) st.textContent = '✅ 已錄';
+        if (st) st.textContent = t('ui.recorded');
       };
       rec.start();
-    }).catch(function () { toast('攞唔到麥克風權限'); });
+    }).catch(function () { toast(t('ui.noMic')); });
   }
   function decodeNarration() {
     var ids = Object.keys(narrationBlobs);
@@ -986,15 +1057,15 @@
         narrationBuffers: buffers,
         onProgress: function (frac, t, total) {
           if (bar) bar.style.width = Math.round(frac * 100) + '%';
-          if (status) status.textContent = '剪緊片… ' + Math.round(frac * 100) + '%（' + Core.fmtTime(t) + ' / ' + Core.fmtTime(total) + '）';
+          if (status) status.textContent = t('ui.rendering') + Math.round(frac * 100) + '%（' + Core.fmtTime(t) + ' / ' + Core.fmtTime(total) + '）';
         }
       });
     }).then(function (res) {
       lastVideo = { projectId: p.id, url: URL.createObjectURL(res.blob), ext: res.ext };
       if (status) status.textContent = t('video.done');
       if (out) out.innerHTML = '<video class="preview" controls src="' + lastVideo.url + '"></video>' +
-        '<div class="btnrow"><a class="btn primary" download="' + esc(p.name) + '.' + res.ext + '" href="' + lastVideo.url + '">⬇ 下載影片（' + res.ext.toUpperCase() + '，' + res.width + '×' + res.height + '）</a>' +
-        '<button type="button" class="btn" id="dlCoverAfter">⬇ 封面圖</button></div>';
+        '<div class="btnrow"><a class="btn primary" download="' + esc(p.name) + '.' + res.ext + '" href="' + lastVideo.url + t('ui.dlVideoPre') + res.ext.toUpperCase() + '，' + res.width + '×' + res.height + '）</a>' +
+        t('ui.dlCover');
       var dc = $('#dlCoverAfter');
       if (dc) dc.addEventListener('click', function () {
         var a = document.createElement('a');
@@ -1002,7 +1073,7 @@
         a.download = p.name + '-cover.png'; a.click();
       });
     }).catch(function (err) {
-      if (status) status.textContent = err.message === 'cancelled' ? '已取消渲染。' : '渲染失敗：' + err.message + '。可以試下縮短片長或者換瀏覽器。';
+      if (status) status.textContent = err.message === 'cancelled' ? t('ui.renderCancelled') : t('ui.renderFailPre') + err.message + t('ui.renderFailPost');
     }).then(function () {
       if (btn) btn.disabled = false;
       if (cancel) cancel.hidden = true;
@@ -1012,23 +1083,23 @@
     var p = project(); if (!p) return;
     studioStep = studioSteps(p).findIndex(function (s) { return s.id === 'video'; });
     view = 'studio'; render();
-    toast('⚡ 一鍵成片：寫好故事、畫好圖，而家剪緊片…');
+    toast(t('ui.oneClickBusy'));
     setTimeout(function () { doRender(p); }, 350);
   }
 
   /* ---------- projects ---------- */
   function viewProjects() {
     return '<h1>📁 ' + esc(t('nav.projects')) + '</h1>' +
-      '<div class="btnrow"><button type="button" class="btn primary" id="newProject">＋ 新項目（引導）</button>' +
-      '<label class="btn">📥 匯入項目 JSON<input type="file" id="importJson" accept=".json,application/json" hidden></label></div>' +
+      t('ui.newProject') +
+      t('ui.importJson') +
       (projects.length ? projects.map(function (p) {
         return '<div class="card"><strong>' + esc(p.name) + '</strong> <span class="muted small">' + esc(outputLabel(p.outputType)) +
           '｜' + esc(new Date(p.updatedAt).toLocaleString()) + '</span><p class="muted">' + esc(p.idea || '') + '</p>' +
-          '<div class="btnrow"><button type="button" class="btn primary" data-open-project="' + p.id + '">開啟</button>' +
-          '<button type="button" class="btn" data-dup-project="' + p.id + '">複製</button>' +
-          '<button type="button" class="btn" data-export-project="' + p.id + '">匯出 JSON</button>' +
+          '<div class="btnrow"><button type="button" class="btn primary" data-open-project="' + p.id + t('ui.openBtn') +
+          '<button type="button" class="btn" data-dup-project="' + p.id + t('ui.copyBtn') +
+          '<button type="button" class="btn" data-export-project="' + p.id + t('ui.exportJsonBtn') +
           '<button type="button" class="btn danger" data-del-project="' + p.id + '">' + esc(t('common.delete')) + '</button></div></div>';
-      }).join('') : '<div class="card"><p class="muted">未有項目，撳上面開始引導。</p></div>');
+      }).join('') : t('ui.projectsEmpty'));
   }
   function bindProjects() {
     $('#newProject').addEventListener('click', function () { startWizard(); });
@@ -1037,7 +1108,7 @@
     }); });
     $$('[data-dup-project]').forEach(function (b) { b.addEventListener('click', function () {
       var src = projects.filter(function (p) { return p.id === b.dataset.dupProject; })[0];
-      var copy = JSON.parse(JSON.stringify(src)); copy.id = Core.uid('proj'); copy.name += '（副本）';
+      var copy = JSON.parse(JSON.stringify(src)); copy.id = Core.uid('proj'); copy.name += t('ui.copySuffix');
       projects.unshift(copy); saveProjects(); render();
     }); });
     $$('[data-export-project]').forEach(function (b) { b.addEventListener('click', function () {
@@ -1045,7 +1116,7 @@
       downloadText(src.name + '-project.json', Core.exportProjectJSON(src), 'application/json');
     }); });
     $$('[data-del-project]').forEach(function (b) { b.addEventListener('click', function () {
-      if (!confirm('真係刪除呢個項目？')) return;
+      if (!confirm(t('ui.confirmDeleteProject'))) return;
       projects = projects.filter(function (p) { return p.id !== b.dataset.delProject; });
       if (currentId === b.dataset.delProject) currentId = projects.length ? projects[0].id : null;
       saveProjects(); render();
@@ -1058,8 +1129,8 @@
         if (!obj.brief || !obj.outputType) throw new Error('format');
         obj.id = Core.uid('proj');
         projects.unshift(Object.assign(Core.newProject(), obj));
-        currentId = obj.id; saveProjects(); view = 'studio'; render(); toast('匯入完成（Key 已剔除）');
-      }).catch(function () { toast('匯入失敗：檔案格式唔啱'); });
+        currentId = obj.id; saveProjects(); view = 'studio'; render(); toast(t('ui.importDone'));
+      }).catch(function () { toast(t('ui.importFail')); });
     });
   }
 
@@ -1074,15 +1145,15 @@
       }).join('') + '</div>' +
       '<div class="grid cols2">' + list.map(function (pl) {
         return '<div class="card"><h3>' + esc(pl.name) + '</h3><dl class="kv">' +
-          '<dt>適合步驟</dt><dd>' + esc(pl.step) + '</dd><dt>路線</dt><dd>' + esc(pl.route) + '</dd>' +
-          '<dt>強項</dt><dd>' + esc(pl.strength) + '</dd><dt>限制</dt><dd>' + esc(pl.limit) + '</dd>' +
-          '<dt>授權</dt><dd>' + esc(pl.license) + '</dd></dl>' +
-          '<div class="btnrow"><a class="btn" href="' + esc(pl.url) + '" target="_blank" rel="noopener noreferrer">官方網站 ↗</a></div></div>';
+          t('ui.resStep') + esc(pl.step) + t('ui.resRoute') + esc(pl.route) + '</dd>' +
+          t('ui.resStrength') + esc(pl.strength) + t('ui.resLimit') + esc(pl.limit) + '</dd>' +
+          t('ui.resLicense') + esc(pl.license) + '</dd></dl>' +
+          '<div class="btnrow"><a class="btn" href="' + esc(pl.url) + t('ui.officialSite');
       }).join('') + '</div>' +
-      '<div class="card"><h2>三條製作路線</h2><div class="tablewrap"><table><tr><th>路線</th><th>成本</th><th>質素</th><th>適合</th></tr>' +
-      '<tr><td>無 Key 本機</td><td>免費</td><td>插圖風格，即時出圖出片</td><td>小白、小朋友、長者、快速試作</td></tr>' +
-      '<tr><td>自帶 Key</td><td>按供應商收費</td><td>AI 生圖／編劇，質素視乎模型</td><td>想升級畫面同劇本嘅用家</td></tr>' +
-      '<tr><td>專業平台接力</td><td>訂閱／點數</td><td>電影級影片生成</td><td>專業用家，用互通匯出交接</td></tr></table></div></div>';
+      t('ui.routesHead') +
+      t('ui.routeLocal') +
+      t('ui.routeKey') +
+      t('ui.routePro');
   }
   function bindResources() {
     $$('[data-resfilter]').forEach(function (b) { b.addEventListener('click', function () { resFilter = b.dataset.resfilter; render(); }); });
@@ -1168,10 +1239,11 @@
         return '<option value="' + x.id + '"' + (x.id === sel ? ' selected' : '') + '>' + esc(providerLabel(x)) + '</option>';
       }).join('') + '</select></label>' +
       '<div id="gfHkWarn"></div>' +
-      '<label class="field"><span>' + esc(t('agent.rolePick')) + '</span><select id="gfRole">' +
+      '<fieldset class="field"><legend>' + esc(t('keys.multiRole')) + '</legend><div class="rolechecks">' +
       Core.KEY_ROLES.map(function (r) {
-        return '<option value="' + esc(r) + '"' + (r === pastePrefill.role ? ' selected' : '') + '>' + esc(roleLabel(r)) + '</option>';
-      }).join('') + '</select></label>' +
+        var checked = (pastePrefill.roles && pastePrefill.roles.indexOf(r) >= 0) || r === pastePrefill.role;
+        return '<label class="chipcheck"><input type="checkbox" data-gf-role="' + esc(r) + '"' + (checked ? ' checked' : '') + '> ' + esc(roleLabel(r)) + '</label>';
+      }).join('') + '</div></fieldset>' +
       '<label class="field"><span>' + esc(t('field.keyName')) + '</span>' +
       '<input id="gfName" placeholder="' + esc(providerLabel(pr)) + '"></label>' +
       '<details' + (advanced() ? ' open' : '') + '><summary>' + esc(t('agent.advancedManual')) + '</summary>' +
@@ -1189,7 +1261,9 @@
     return {
       id: Core.uid('key'),
       name: $('#gfName').value.trim() || (pr ? providerLabel(pr) : 'AI Key'),
-      role: $('#gfRole').value, provider: $('#gfProvider').value,
+      roles: $$('[data-gf-role]').filter(function (c) { return c.checked; }).map(function (c) { return c.dataset.gfRole; }),
+      role: ($$('[data-gf-role]').filter(function (c) { return c.checked; })[0] || { dataset: { gfRole: '通用' } }).dataset.gfRole,
+      provider: $('#gfProvider').value,
       baseUrl: $('#gfBase').value.trim(), chatModel: $('#gfChatModel').value.trim(),
       imageModel: $('#gfImageModel').value.trim(), model: $('#gfChatModel').value.trim(),
       key: $('#gfKey').value.trim(), remember: $('#gfRemember').checked, enabled: true
@@ -1249,7 +1323,7 @@
     });
     $('#gfSave').addEventListener('click', function () {
       var entry = gfEntry();
-      var errors = Core.validateKeyEntry(entry, keys);
+      var errors = validateOrToast(entry);
       if (errors.length) { $('#gfMsg').textContent = errors.join('；'); return; }
       keys.push(entry); saveKeys();
       toast(t('agent.savedKey'));
@@ -1304,6 +1378,8 @@
           return '<div class="card agentcard"><h2>' + esc(providerLabel(pr)) + '</h2>' +
             '<p><strong>' + esc(t('agent.why')) + '：</strong>' +
             rec.reasons.map(function (r) { return esc(t('agent.reason.' + r)); }).join('；') + '</p>' +
+            '<p><strong>' + esc(t('agent.strength')) + '：</strong>' + esc(strengthText(pr)) +
+            '<br><strong>' + esc(t('agent.bestFor')) + '：</strong>' + esc(bestForText(pr)) + '</p>' +
             '<dl class="kv"><dt>' + esc(t('agent.roles')) + '</dt><dd>' +
             pr.roles.map(roleLabel).map(esc).join('、') + '</dd>' +
             '<dt>' + esc(t('agent.pricing')) + '</dt><dd>' + esc(t('agent.pricing.' + pr.pricing)) + '</dd>' +
@@ -1318,6 +1394,7 @@
                   esc(t('agent.official')) + '</a>' : '')) +
             '</div></div>';
         }).join('') +
+        combosHtml(guide.answers) + advantageTableHtml() +
         '<div class="btnrow"><button type="button" class="btn" id="agentRestart">↺ ' + esc(t('agent.restart')) + '</button>' +
         '<button type="button" class="btn" id="agentExit">' + esc(t('agent.backToKeys')) + '</button></div>';
     }
@@ -1407,17 +1484,149 @@
     if (backResults) backResults.addEventListener('click', function () { guide.phase = 'results'; render(); });
     var gotKey = $('#agentGotKey');
     if (gotKey) gotKey.addEventListener('click', function () {
-      pastePrefill = { providerId: guide.providerId, role: guide.role || '通用' };
+      if (!pastePrefill.roles || pastePrefill.providerId !== guide.providerId) pastePrefill = { providerId: guide.providerId, role: guide.role || '通用', roles: guide.role ? [guide.role] : [] };
       guide.phase = 'paste'; render();
     });
     var backSignup = $('#agentBackSignup');
     if (backSignup) backSignup.addEventListener('click', function () { guide.phase = 'signup'; render(); });
+    bindRouting();
     if (guide.phase === 'paste') bindPasteForm(function () { guide.phase = 'done'; render(); });
     if (guide.phase === 'done') bindCoverage();
     var doneKeys = $('#agentDoneKeys');
     if (doneKeys) doneKeys.addEventListener('click', function () { view = 'keys'; render(); });
     var doneWizard = $('#agentDoneWizard');
     if (doneWizard) doneWizard.addEventListener('click', function () { view = wiz ? 'wizard' : 'keys'; render(); });
+  }
+
+
+  /* ----- platform strengths, combos, routing, upload guide ----- */
+  function strengthText(pr) { return t('strength.' + pr.id); }
+  function bestForText(pr) { return t('bestfor.' + pr.id); }
+  function slotsHtml() {
+    var info = keySlots();
+    return '<div class="card"><h2>🎛️ ' + esc(t('keys.slots')) + '：' + info.count + ' / ' + info.slots +
+      ' <span class="muted small">(max ' + info.max + ')</span></h2>' +
+      '<p class="muted">' + esc(t('keys.slotsNote')) + '</p>' +
+      '<div class="slotdots" aria-hidden="true">' +
+      Array.from({ length: info.max }, function (_, i) {
+        return '<span class="slotdot' + (i < info.count ? ' filled' : i < info.slots ? ' open' : ' locked') + '"></span>';
+      }).join('') + '</div>' +
+      (info.canAddSlot
+        ? '<div class="btnrow"><button type="button" class="btn" id="addSlot">' + esc(t('keys.addSlot')) + '</button></div>'
+        : '<p class="muted">' + esc(t('keys.maxReached')) + '</p>') + '</div>';
+  }
+  function combosHtml(answers) {
+    var combos = Core.recommendCombos(answers || {});
+    return '<div class="card"><h2>🧩 ' + esc(t('agent.comboTitle')) + '</h2>' +
+      '<p class="muted">' + esc(t('agent.comboNote')) + '</p>' +
+      combos.map(function (combo) {
+        return '<h3>' + esc(t('agent.combo.' + combo.tier)) + '</h3><div class="coverage">' +
+          combo.slots.map(function (slot) {
+            var pr = Core.providerById(slot.providerId);
+            return '<div class="covrow"><span class="covrole">' + esc(providerLabel(pr)) + '</span>' +
+              '<span class="covstatus">' + slot.roles.map(roleLabel).map(esc).join('、') + '<br>' +
+              '<span class="muted small">' + esc(t('agent.why.' + slot.why)) + '｜' + esc(strengthText(pr)) + '</span></span>' +
+              (pr.id !== 'local' && !isChild()
+                ? '<button type="button" class="btn" data-combo-apply="' + pr.id + '" data-combo-roles="' + esc(slot.roles.join(',')) + '">' + esc(t('agent.apply')) + '</button>' : '') +
+              '</div>';
+          }).join('') + '</div>';
+      }).join('') + '</div>';
+  }
+  function advantageTableHtml() {
+    var rows = Core.PROVIDERS.map(function (pr) {
+      return '<tr><td><strong>' + esc(providerLabel(pr)) + '</strong>' +
+        (pr.hkUnsupported ? '<br><span class="muted small">' + esc(t('agent.hkUnsupported')) + '</span>' : '') + '</td>' +
+        '<td>' + pr.roles.map(roleLabel).map(esc).join('、') + '</td>' +
+        '<td>' + esc(strengthText(pr)) + '<br><span class="muted small">' + esc(t('agent.bestFor')) + '：' + esc(bestForText(pr)) + '</span></td>' +
+        '<td>' + esc(t('agent.pricing.' + pr.pricing)) + '</td>' +
+        '<td>' + esc(t('agent.region.' + pr.region)) + '</td>' +
+        '<td>' + esc(t('agent.diff' + pr.difficulty)) + '</td></tr>';
+    }).join('');
+    return '<details class="card"><summary>📊 ' + esc(t('agent.advantageTable')) + '</summary>' +
+      '<p class="muted">' + esc(t('agent.advantageNote')) + '</p>' +
+      '<div class="tablewrap"><table><tr><th>' + esc(t('agent.colPlatform')) + '</th><th>' + esc(t('agent.colRoles')) +
+      '</th><th>' + esc(t('agent.colStrength')) + '</th><th>' + esc(t('agent.colPricing')) + '</th><th>' +
+      esc(t('agent.colRegion')) + '</th><th>' + esc(t('agent.colDifficulty')) + '</th></tr>' + rows + '</table></div></details>';
+  }
+  function routingHtml() {
+    var p = project();
+    var tasks = ['script', 'coach', 'storyboard', 'image', 'video', 'voice', 'review'];
+    return '<div class="card"><h2>🔀 ' + esc(t('agent.routing')) + '</h2>' +
+      '<p class="muted">' + esc(t('agent.routingNote')) + '</p><div class="coverage">' +
+      tasks.map(function (task) {
+        var route = Core.routeTask(task, keys);
+        var pr = Core.providerById(route.providerId);
+        var override = p && p.routing && p.routing[task];
+        return '<div class="covrow"><span class="covrole">' + esc(t('agent.task.' + task)) + '</span>' +
+          '<span class="covstatus"><strong>' + esc(route.keyName || providerLabel(pr)) + '</strong>' +
+          (route.keyName ? '（' + esc(providerLabel(pr)) + '）' : '') + '<br><span class="muted small">' +
+          esc(t('agent.route.' + route.why)) + '｜' + esc(strengthText(pr)) + '</span></span>' +
+          (keys.length && p
+            ? '<select data-route-task="' + task + '" aria-label="' + esc(t('agent.task.' + task)) + '">' +
+              '<option value="">' + esc(t('agent.route.directRole')) + ' (auto)</option>' +
+              keys.map(function (k) {
+                return '<option value="' + esc(k.id) + '"' + (override === k.id ? ' selected' : '') + '>' + esc(k.name) + '</option>';
+              }).join('') + '</select>' : '') +
+          '</div>';
+      }).join('') + '</div></div>';
+  }
+  function bindRouting() {
+    $$('[data-route-task]').forEach(function (sel) {
+      sel.addEventListener('change', function () {
+        var p = project(); if (!p) return;
+        p.routing = p.routing || {};
+        if (sel.value) p.routing[sel.dataset.routeTask] = sel.value;
+        else delete p.routing[sel.dataset.routeTask];
+        saveProjects(); render();
+      });
+    });
+    $$('[data-combo-apply]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        guide = { step: 0, phase: 'signup', answers: {}, role: '', providerId: b.dataset.comboApply,
+                  checked: {}, returnTo: 'keys' };
+        pastePrefill = { providerId: b.dataset.comboApply, role: (b.dataset.comboRoles || '').split(',')[0] || '通用',
+                         roles: (b.dataset.comboRoles || '').split(',').filter(Boolean) };
+        view = 'agent'; render();
+      });
+    });
+    var addSlot = $('#addSlot');
+    if (addSlot) addSlot.addEventListener('click', function () {
+      var info = keySlots();
+      if (!info.canAddSlot) { toast(t('keys.maxReached')); return; }
+      settings.keySlots = Math.min(Core.MAX_KEYS, info.slots + 1);
+      saveSettings(); render(); toast(t('keys.slotAdded'));
+    });
+  }
+  function uploadGuideHtml(p) {
+    if (isChild()) return '';
+    var recs = Core.recommendUpload(p);
+    return '<div class="card"><h2>📤 ' + esc(t('upload.title')) + '</h2>' +
+      '<p class="muted">' + esc(t('upload.note')) + '</p>' +
+      '<p class="muted">' + esc(t('upload.recommended')) + '</p>' +
+      recs.map(function (rec) {
+        var pl = Core.UPLOAD_PLATFORMS.filter(function (x) { return x.id === rec.platformId; })[0];
+        var text = Core.buildUploadText(p, pl.id);
+        return '<details class="uploadcard"><summary><strong>' + esc(pl.label) + '</strong>' +
+          (rec.reasons.length ? ' <span class="muted small">' + rec.reasons.map(function (r) { return esc(t('upload.reason.' + r)); }).join('；') + '</span>' : '') +
+          '</summary>' +
+          (rec.privateDefault ? '<div class="notice warnbox">' + esc(t('upload.privateDefault')) + '</div>' : '') +
+          '<ol class="checklist">' + pl.steps.map(function (step) {
+            return '<li><label><input type="checkbox"> <span>' + esc(t('upload.step.' + step)) + '</span></label></li>';
+          }).join('') + '</ol>' +
+          '<div class="notice"><strong>' + esc(text.title) + '</strong><br>' + esc(text.description) + '<br>' + esc(text.tags) + '</div>' +
+          '<div class="btnrow"><button type="button" class="btn" data-copy-upload="' + pl.id + '">📋 ' + esc(t('upload.copyText')) + '</button></div>' +
+          '</details>';
+      }).join('') +
+      '<div class="notice warnbox">' + esc(t('upload.warn')) + '</div></div>';
+  }
+  function bindUploadGuide(p) {
+    $$('[data-copy-upload]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var text = Core.buildUploadText(p, b.dataset.copyUpload);
+        navigator.clipboard.writeText(text.title + '\n\n' + text.description + '\n\n' + text.tags);
+        toast(t('common.copied'));
+      });
+    });
   }
 
   /* ---------- keys ---------- */
@@ -1429,13 +1638,19 @@
       '<p class="muted">' + esc(t('keys.noKeyYet')) + '</p>' +
       '<div class="btnrow"><button type="button" class="btn primary" id="startAgentGuide">' +
       esc(t('agent.start')) + '</button></div></div>' +
+      slotsHtml() +
       coverageHtml() +
+      routingHtml() +
+      combosHtml({}) +
+      advantageTableHtml() +
       pasteFormHtml() +
       '<details class="card"><summary>' + esc(t('agent.advancedManual')) + '</summary>' +
-      '<h2>' + esc(t('keys.add')) + '（' + keys.length + '/' + Core.MAX_KEYS + '）</h2>' +
+      '<h2>' + esc(t('keys.add')) + '（' + keys.length + '/' + keySlots().slots + '）</h2>' +
       '<label class="field"><span>' + esc(t('field.keyName')) + '</span><input id="kName" placeholder="OpenAI"></label>' +
-      '<label class="field"><span>' + esc(t('field.keyRole')) + '</span><select id="kRole">' +
-      Core.KEY_ROLES.map(function (r) { return '<option value="' + esc(r) + '">' + esc(roleLabel(r)) + '</option>'; }).join('') + '</select></label>' +
+      '<fieldset class="field"><legend>' + esc(t('keys.multiRole')) + '</legend><div class="rolechecks">' +
+      Core.KEY_ROLES.map(function (r) {
+        return '<label class="chipcheck"><input type="checkbox" data-k-role="' + esc(r) + '"' + (r === '通用' ? ' checked' : '') + '> ' + esc(roleLabel(r)) + '</label>';
+      }).join('') + '</div></fieldset>' +
       '<label class="field"><span>' + esc(t('field.provider')) + '</span><select id="kProvider">' +
       Core.PROVIDERS.filter(function (pr) { return pr.id !== 'local'; }).map(function (pr) {
         return '<option value="' + pr.id + '">' + esc(providerLabel(pr)) + '</option>'; }).join('') + '</select></label>' +
@@ -1447,7 +1662,7 @@
       '<div class="btnrow"><button type="button" class="btn primary" id="kAdd">' + esc(t('keys.add')) + '</button></div>' +
       '<p id="kMsg" class="muted"></p></details>' +
       keys.map(function (k, i) {
-        return '<div class="card"><strong>' + esc(k.name) + '</strong> <span class="muted">' + esc(roleLabel(k.role)) + '｜' + esc(Core.maskKey(k.key)) +
+        return '<div class="card"><strong>' + esc(k.name) + '</strong> <span class="muted">' + Core.keyRoles(k).map(roleLabel).map(esc).join('、') + '｜' + esc(Core.maskKey(k.key)) +
           '｜' + (k.remember ? '🔒' : '⏳') + '</span>' +
           '<div class="btnrow"><button type="button" class="btn" data-test-key="' + i + '">' + esc(t('keys.test')) + '</button>' +
           '<button type="button" class="btn danger" data-del-key="' + i + '">' + esc(t('common.delete')) + '</button></div>' +
@@ -1460,6 +1675,7 @@
     var start = $('#startAgentGuide');
     if (start) start.addEventListener('click', function () { startAgentGuide({ returnTo: 'keys' }); });
     bindCoverage();
+    bindRouting();
     bindPasteForm(null);
     var prov = $('#kProvider');
     if (prov) prov.addEventListener('change', function () {
@@ -1469,13 +1685,15 @@
     var add = $('#kAdd');
     if (add) add.addEventListener('click', function () {
       var entry = {
-        id: Core.uid('key'), name: $('#kName').value.trim(), role: $('#kRole').value,
+        id: Core.uid('key'), name: $('#kName').value.trim(),
+        roles: $$('[data-k-role]').filter(function (c) { return c.checked; }).map(function (c) { return c.dataset.kRole; }),
+        role: ($$('[data-k-role]').filter(function (c) { return c.checked; })[0] || { dataset: { kRole: '通用' } }).dataset.kRole,
         provider: $('#kProvider').value, baseUrl: $('#kBase').value.trim(),
         chatModel: $('#kChatModel').value.trim(), imageModel: $('#kImageModel').value.trim(),
         model: $('#kChatModel').value.trim(), key: $('#kKey').value.trim(),
         remember: $('#kRemember').checked, enabled: true
       };
-      var errors = Core.validateKeyEntry(entry, keys);
+      var errors = validateOrToast(entry);
       if (errors.length) { $('#kMsg').textContent = errors.join('；'); return; }
       keys.push(entry); saveKeys(); render(); toast(t('agent.savedKey'));
     });
@@ -1508,14 +1726,14 @@
       '<label class="field"><span>' + esc(t('field.whoUses')) + '</span><select id="setAge">' + Core.AGE_MODES.map(function (a) {
         return '<option value="' + a.id + '"' + (settings.ageMode === a.id ? ' selected' : '') + '>' + esc(a.label) + '</option>'; }).join('') + '</select></label>' +
       '<label class="field"><span>' + esc(t('settings.font')) + '</span><select id="setFont">' +
-      [[1, '標準'], [2, '大'], [3, '特大']].map(function (f) {
+      [[1, t('ui.fontStd')], [2, t('ui.fontLg')], [3, t('ui.fontXl')]].map(function (f) {
         return '<option value="' + f[0] + '"' + (settings.fontScale === f[0] ? ' selected' : '') + '>' + f[1] + '</option>'; }).join('') + '</select></label>' +
       '<label class="field"><span><input type="checkbox" id="setContrast" style="width:auto" ' + (settings.contrast ? 'checked' : '') + '> ' + esc(t('settings.contrast')) + '</span></label>' +
       '<label class="field"><span><input type="checkbox" id="setMotion" style="width:auto" ' + (settings.reduceMotion ? 'checked' : '') + '> ' + esc(t('settings.motion')) + '</span></label>' +
       '<label class="field"><span><input type="checkbox" id="setSen" style="width:auto" ' + (settings.sen ? 'checked' : '') + '> ' + esc(t('settings.sen')) + '</span></label>' +
       '<div class="btnrow"><button type="button" class="btn primary" id="setSave">' + esc(t('common.save')) + '</button>' +
       '<button type="button" class="btn" id="setWizard">🧭 ' + esc(t('home.guide')) + '</button></div></div>' +
-      '<div class="card"><h2>私隱</h2><p class="muted">項目存喺你部裝置（localStorage），API Key 只存瀏覽器。冇帳戶、冇追蹤、唔會自動上載或者公開發布任何嘢。</p></div>';
+      t('ui.privacyCard');
   }
   function bindSettings() {
     $('#setLang').addEventListener('change', function () { I18n.setLang(this.value); render(); });
@@ -1542,6 +1760,7 @@
     navigator.serviceWorker.register('sw.js').catch(function () {});
   }
   render();
+  migrateMedia();
   if (!settings.onboarded && !projects.length) {
     settings.onboarded = true; saveSettings();
     startWizard();

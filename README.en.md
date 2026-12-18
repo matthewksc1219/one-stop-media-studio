@@ -37,7 +37,7 @@ Whenever a later step is missing data, the same guided cards ask for it instead 
 - **Trilingual UI**: Traditional Chinese (default, Hong Kong wording), Simplified Chinese, English — instant switch, remembered.
 - **Platform Resource Centre**: references existing products and GitHub open-source projects, recommends a platform per shot with reasons, licences and hardware labelled honestly.
 
-## Guided AI agent sign-up & key entry (v1.1.0)
+## Guided AI agent sign-up & key entry (v1.2.0)
 
 Not sure which AI provider to apply for, how to sign up, or where to paste the key? The AI Key Centre and step 6 of first-run setup include "Find the right AI agent for you":
 
@@ -49,9 +49,16 @@ Not sure which AI provider to apply for, how to sign up, or where to paste the k
 
 Child mode hides the whole sign-up guide and external links; teens are reminded to ask a parent/guardian before binding a card or subscribing.
 
+## New in v1.2.0
+
+- **Different platforms, different strengths**: each provider card states its unique strength and best roles/shots; suggested combos (free start 1, balanced 3, pro 5) explain the mix; a strengths-at-a-glance table compares roles, strengths, pricing, region and difficulty; per-task routing shows which agent does what and why, overridable per task. Details per official sites.
+- **Upload / sharing guide** (Export step): recommends YouTube / Instagram / Xiaohongshu / WhatsApp / private cloud by purpose and aspect, with checklists and one-tap title/description/tags. Family videos default to private. We never collect passwords or upload your work.
+- **Storage upgrade**: images/audio move to IndexedDB with automatic migration, avoiding quota blow-ups.
+- **Trilingual completion**: UI copy fully in the string table (524 entries).
+
 ## AI key safety
 
-- Up to 10 keys with roles (idea coach / writer / storyboard / image generation / video / narration / reviewer / general).
+- **5 agent slots by default**, expandable one by one with "Add more agents" up to **10**. One agent can cover several roles (e.g. script + review), so five usually cover all 7 roles; existing users with more than five keep them all.
 - Keys **stay in your browser only**: session-only by default (gone when the browser closes); ticking "remember" stores them on-device (localStorage, not encrypted — avoid on shared computers).
 - Keys are never uploaded and are stripped from project JSON exports; masked display, one-click delete all.
 - AI calls go directly from your browser to the provider at your cost, stated before you click; failures are shown honestly and local results are kept.

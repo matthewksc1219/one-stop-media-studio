@@ -1,7 +1,11 @@
 /* One-Stop Media Studio — core logic (no DOM, testable in Node & browser) */
 (function (global) {
   'use strict';
-  var VERSION = '1.1.0';
+  var VERSION = '1.2.0';
+  /* Agent slots: 5 by default (plenty with multi-role agents); users who need
+     more can add slots up to 10, because different platforms have different
+     strengths. Existing users with >5 keys keep them all. */
+  var DEFAULT_KEY_SLOTS = 5;
   var MAX_KEYS = 10;
 
   function uid(p) { return (p || 'id') + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8); }
@@ -54,66 +58,66 @@
      region: 'hk' works for Hong Kong users, 'mainland' mainland-China platforms,
      'intl' international. hkUnsupported providers are never recommended to HK users. */
   var PROVIDERS = [
-    { id: 'local', label: '本機引擎（唔使 Key）', baseUrl: '', chatModel: '', imageModel: '',
+    { id: 'local', label: '本機引擎（唔使 Key）', strength: '完全免費、私隱最好、即時出圖出片，唔使申請', bestFor: '小白、長者、小朋友、快速試作、私隱優先', baseUrl: '', chatModel: '', imageModel: '',
       roles: ['創意教練', '編劇', '分鏡', '畫面生成', '影片', '旁白', '審核'], purposes: ['script', 'image', 'video', 'voice', 'review', 'all'],
       budget: ['free'], region: 'hk', card: 'no', difficulty: 1, pricing: 'free', signupUrl: '', keysUrl: '', testPath: '' },
-    { id: 'groq', label: 'Groq', baseUrl: 'https://api.groq.com/openai/v1', chatModel: 'llama-3.3-70b-versatile', imageModel: '',
+    { id: 'groq', label: 'Groq', strength: '速度快、有免費額度，寫劇本諗橋段反應快', bestFor: '編劇、創意教練、審核（要快）', baseUrl: 'https://api.groq.com/openai/v1', chatModel: 'llama-3.3-70b-versatile', imageModel: '',
       roles: ['創意教練', '編劇', '分鏡', '審核'], purposes: ['script', 'review'],
       budget: ['free', 'low'], region: 'hk', card: 'no', difficulty: 1, pricing: 'free-tier',
       signupUrl: 'https://console.groq.com', keysUrl: 'https://console.groq.com/keys', testPath: '/models' },
-    { id: 'openrouter', label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', chatModel: 'openai/gpt-4o-mini', imageModel: '',
+    { id: 'openrouter', label: 'OpenRouter', strength: '一個 Key 用到好多唔同模型，方便比較同切換', bestFor: '編劇、審核，想試唔同模型嘅用家', baseUrl: 'https://openrouter.ai/api/v1', chatModel: 'openai/gpt-4o-mini', imageModel: '',
       roles: ['創意教練', '編劇', '分鏡', '審核', '通用'], purposes: ['script', 'review', 'all'],
       budget: ['free', 'low', 'pro'], region: 'hk', card: 'maybe', difficulty: 2, pricing: 'usage',
       signupUrl: 'https://openrouter.ai', keysUrl: 'https://openrouter.ai/settings/keys', testPath: '/models' },
-    { id: 'deepseek', label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', chatModel: 'deepseek-chat', imageModel: '',
+    { id: 'deepseek', label: 'DeepSeek', strength: '中文理解同寫作強，價錢相宜', bestFor: '中文劇本、分鏡文字', baseUrl: 'https://api.deepseek.com/v1', chatModel: 'deepseek-chat', imageModel: '',
       roles: ['創意教練', '編劇', '分鏡', '審核'], purposes: ['script', 'review'],
       budget: ['low', 'pro'], region: 'mainland', card: 'maybe', difficulty: 2, pricing: 'usage',
       signupUrl: 'https://platform.deepseek.com', keysUrl: 'https://platform.deepseek.com/api_keys', testPath: '/models' },
-    { id: 'siliconflow', label: 'SiliconFlow 硅基流動', baseUrl: 'https://api.siliconflow.cn/v1', chatModel: 'Qwen/Qwen2.5-7B-Instruct', imageModel: 'black-forest-labs/FLUX.1-schnell',
+    { id: 'siliconflow', label: 'SiliconFlow 硅基流動', strength: '中文平台、免費額度、文字同生圖一個 Key 搞掂', bestFor: '編劇加畫面生成，一個 Key 兩用', baseUrl: 'https://api.siliconflow.cn/v1', chatModel: 'Qwen/Qwen2.5-7B-Instruct', imageModel: 'black-forest-labs/FLUX.1-schnell',
       roles: ['編劇', '分鏡', '畫面生成', '審核'], purposes: ['script', 'image', 'review', 'all'],
       budget: ['free', 'low'], region: 'mainland', card: 'no', difficulty: 2, pricing: 'free-tier',
       signupUrl: 'https://cloud.siliconflow.cn', keysUrl: 'https://cloud.siliconflow.cn/account/ak', testPath: '/models' },
-    { id: 'dashscope', label: '阿里雲百煉（通義）', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', chatModel: 'qwen-plus', imageModel: '',
+    { id: 'dashscope', label: '阿里雲百煉（通義）', strength: '通義系列中文強，文字、生圖、語音都有', bestFor: '中文劇本、生圖、旁白', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', chatModel: 'qwen-plus', imageModel: '',
       roles: ['編劇', '分鏡', '畫面生成', '旁白', '審核'], purposes: ['script', 'image', 'voice', 'review', 'all'],
       budget: ['free', 'low', 'pro'], region: 'mainland', card: 'maybe', difficulty: 2, pricing: 'free-tier',
       signupUrl: 'https://dashscope.console.aliyun.com', keysUrl: 'https://dashscope.console.aliyun.com/apiKey', testPath: '/models' },
-    { id: 'moonshot', label: 'Moonshot（Kimi）', baseUrl: 'https://api.moonshot.cn/v1', chatModel: 'moonshot-v1-8k', imageModel: '',
+    { id: 'moonshot', label: 'Moonshot（Kimi）', strength: '長文本處理好，啱長劇本同資料整理', bestFor: '長劇本、長資料整理', baseUrl: 'https://api.moonshot.cn/v1', chatModel: 'moonshot-v1-8k', imageModel: '',
       roles: ['創意教練', '編劇', '分鏡', '審核'], purposes: ['script', 'review'],
       budget: ['low', 'pro'], region: 'mainland', card: 'maybe', difficulty: 2, pricing: 'usage',
       signupUrl: 'https://platform.moonshot.cn', keysUrl: 'https://platform.moonshot.cn/console/api-keys', testPath: '/models' },
-    { id: 'zhipu', label: '智譜 GLM', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', chatModel: 'glm-4-flash', imageModel: '',
+    { id: 'zhipu', label: '智譜 GLM', strength: 'GLM 中文模型，有免費模型可開始', bestFor: '中文編劇、分鏡、生圖起步', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', chatModel: 'glm-4-flash', imageModel: '',
       roles: ['創意教練', '編劇', '分鏡', '畫面生成', '審核'], purposes: ['script', 'image', 'review'],
       budget: ['free', 'low'], region: 'mainland', card: 'no', difficulty: 2, pricing: 'free-tier',
       signupUrl: 'https://open.bigmodel.cn', keysUrl: 'https://open.bigmodel.cn/usercenter/apikeys', testPath: '/models' },
-    { id: 'openai', label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', chatModel: 'gpt-4o-mini', imageModel: 'gpt-image-1',
+    { id: 'openai', label: 'OpenAI', strength: '綜合質素高，文字、生圖、語音一站式', bestFor: '高質素劇本、生圖、旁白', baseUrl: 'https://api.openai.com/v1', chatModel: 'gpt-4o-mini', imageModel: 'gpt-image-1',
       roles: ['創意教練', '編劇', '分鏡', '畫面生成', '旁白', '審核', '通用'], purposes: ['script', 'image', 'voice', 'review', 'all'],
       budget: ['low', 'pro'], region: 'hk', card: 'yes', difficulty: 2, pricing: 'usage',
       signupUrl: 'https://platform.openai.com', keysUrl: 'https://platform.openai.com/api-keys', testPath: '/models' },
-    { id: 'replicate', label: 'Replicate', baseUrl: 'https://api.replicate.com/v1', chatModel: '', imageModel: 'black-forest-labs/flux-schnell',
+    { id: 'replicate', label: 'Replicate', strength: '開源模型選擇多，生圖同影片模型齊全', bestFor: '畫面生成、影片模型試驗', baseUrl: 'https://api.replicate.com/v1', chatModel: '', imageModel: 'black-forest-labs/flux-schnell',
       roles: ['畫面生成', '影片'], purposes: ['image', 'video'],
       budget: ['low', 'pro'], region: 'intl', card: 'yes', difficulty: 3, pricing: 'usage',
       signupUrl: 'https://replicate.com', keysUrl: 'https://replicate.com/account/api-tokens', testPath: '/account' },
-    { id: 'fal', label: 'fal.ai', baseUrl: 'https://fal.run', chatModel: '', imageModel: 'fal-ai/flux/schnell',
+    { id: 'fal', label: 'fal.ai', strength: '生圖同影片生成速度快，模型更新快', bestFor: '快速生圖、影片生成', baseUrl: 'https://fal.run', chatModel: '', imageModel: 'fal-ai/flux/schnell',
       roles: ['畫面生成', '影片'], purposes: ['image', 'video'],
       budget: ['low', 'pro'], region: 'intl', card: 'yes', difficulty: 3, pricing: 'usage',
       signupUrl: 'https://fal.ai', keysUrl: 'https://fal.ai/dashboard/keys', testPath: '' },
-    { id: 'elevenlabs', label: 'ElevenLabs', baseUrl: 'https://api.elevenlabs.io/v1', chatModel: '', imageModel: '',
+    { id: 'elevenlabs', label: 'ElevenLabs', strength: '旁白聲音自然，多語言同聲音克隆係強項', bestFor: '旁白配音', baseUrl: 'https://api.elevenlabs.io/v1', chatModel: '', imageModel: '',
       roles: ['旁白'], purposes: ['voice'],
       budget: ['free', 'low', 'pro'], region: 'intl', card: 'maybe', difficulty: 2, pricing: 'free-tier',
       signupUrl: 'https://elevenlabs.io', keysUrl: 'https://elevenlabs.io/app/settings/api-keys', testPath: '/voices' },
-    { id: 'kling', label: 'Kling AI 可靈', baseUrl: 'https://api.klingai.com', chatModel: '', imageModel: '', videoModel: 'kling-v1',
+    { id: 'kling', label: 'Kling AI 可靈', strength: '影片主體一致同運鏡表現好，中文提示詞友好', bestFor: '角色一致嘅影片鏡頭', baseUrl: 'https://api.klingai.com', chatModel: '', imageModel: '', videoModel: 'kling-v1',
       roles: ['影片'], purposes: ['video'],
       budget: ['low', 'pro'], region: 'mainland', card: 'maybe', difficulty: 3, pricing: 'usage', keyPair: true,
       signupUrl: 'https://klingai.com', keysUrl: 'https://klingai.com', testPath: '' },
-    { id: 'runway', label: 'Runway', baseUrl: 'https://api.dev.runwayml.com', chatModel: '', imageModel: '', videoModel: 'gen4_turbo',
+    { id: 'runway', label: 'Runway', strength: '專業影片生成同運鏡控制，電影感強', bestFor: '電影感運鏡鏡頭', baseUrl: 'https://api.dev.runwayml.com', chatModel: '', imageModel: '', videoModel: 'gen4_turbo',
       roles: ['影片'], purposes: ['video'],
       budget: ['pro'], region: 'intl', card: 'yes', difficulty: 3, pricing: 'subscription',
       signupUrl: 'https://runwayml.com', keysUrl: 'https://dev.runwayml.com', testPath: '' },
-    { id: 'gemini', label: 'Google Gemini API', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', chatModel: 'gemini-2.0-flash', imageModel: '',
+    { id: 'gemini', label: 'Google Gemini API', strength: '多模態理解強（注意：香港不支援）', bestFor: '非香港地區嘅多模態任務', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', chatModel: 'gemini-2.0-flash', imageModel: '',
       roles: ['創意教練', '編劇', '分鏡', '審核'], purposes: ['script', 'review'],
       budget: ['free', 'low'], region: 'intl', card: 'maybe', difficulty: 2, pricing: 'free-tier', hkUnsupported: true,
       signupUrl: 'https://aistudio.google.com', keysUrl: 'https://aistudio.google.com/apikey', testPath: '/models' },
-    { id: 'custom', label: '自訂（OpenAI 相容）', baseUrl: '', chatModel: '', imageModel: '',
+    { id: 'custom', label: '自訂（OpenAI 相容）', strength: '自己揀任何 OpenAI 相容供應商，彈性最大', bestFor: '進階用家自訂供應商', baseUrl: '', chatModel: '', imageModel: '',
       roles: ['通用'], purposes: ['all'], budget: ['free', 'low', 'pro'], region: 'hk', card: 'maybe', difficulty: 3, pricing: 'usage',
       signupUrl: '', keysUrl: '', testPath: '/models' }
   ];
@@ -185,15 +189,105 @@
       candidates: ['openai', 'deepseek', 'moonshot', 'siliconflow', 'dashscope', 'zhipu'] };
     return { providerId: null, candidates: [], confidence: 'unknown' };
   }
-  /* Which agent roles are covered by saved keys (directly or via 通用)? */
+  /* Roles one key covers: roles[] (multi-role) or legacy single role. */
+  function keyRoles(k) {
+    if (!k) return [];
+    if (Array.isArray(k.roles) && k.roles.length) return k.roles.slice();
+    return k.role ? [k.role] : [];
+  }
+  /* Which agent roles are covered by saved keys (directly or via 通用)?
+     One agent can cover several roles, so 5 agents can cover all 7 roles. */
   function roleCoverage(keys) {
     var list = (keys || []).filter(function (k) { return k.enabled !== false; });
-    var hasGeneral = list.some(function (k) { return k.role === '通用'; });
+    var hasGeneral = list.some(function (k) { return keyRoles(k).indexOf('通用') >= 0; });
     return KEY_ROLES.filter(function (r) { return r !== '通用'; }).map(function (role) {
-      var direct = list.filter(function (k) { return k.role === role; })[0] || null;
+      var direct = list.filter(function (k) { return keyRoles(k).indexOf(role) >= 0; })[0] || null;
       return { role: role, status: direct ? 'direct' : hasGeneral ? 'via-general' : 'missing',
                keyName: direct ? direct.name : '' };
     });
+  }
+  /* Slot policy: default 5 slots, expandable to MAX_KEYS (10).
+     Returns how many slots the user currently has / may add. */
+  function keySlotInfo(keys, slots) {
+    var count = (keys || []).length;
+    var current = Math.max(DEFAULT_KEY_SLOTS, Math.min(MAX_KEYS, slots || DEFAULT_KEY_SLOTS), Math.min(count, MAX_KEYS));
+    return { slots: current, count: count, max: MAX_KEYS, defaultSlots: DEFAULT_KEY_SLOTS,
+             canAddSlot: current < MAX_KEYS, canAddKey: count < current, needsMoreSlots: count >= current && current < MAX_KEYS };
+  }
+  /* Recommended agent combos: free start (1), balanced (3), pro (5).
+     Different platforms have different strengths, so each slot takes the
+     jobs that platform does best. Never forces a full set: local engine
+     covers everything with no key. */
+  function recommendCombos(answers) {
+    var a = answers || {};
+    function bestForPurpose(purpose, budget, exclude) {
+      var recs = recommendAgents({ purpose: purpose, budget: budget || a.budget || 'low',
+        region: a.region || 'hk', tech: a.tech || 'beginner', privacy: a.privacy || 'normal' });
+      for (var i = 0; i < recs.length; i++) {
+        if (recs[i].providerId !== 'local' && exclude.indexOf(recs[i].providerId) < 0) return recs[i].providerId;
+      }
+      /* Fallback: any provider that does this job and is allowed here. */
+      var cands = PROVIDERS.filter(function (pr) {
+        return pr.id !== 'local' && pr.id !== 'custom' && pr.purposes.indexOf(purpose) >= 0 &&
+          exclude.indexOf(pr.id) < 0 &&
+          !(a.region === 'hk' && pr.hkUnsupported) &&
+          !(a.region === 'nocard' && pr.card === 'yes') &&
+          !(budget === 'free' && pr.budget.indexOf('free') < 0);
+      }).sort(function (x, y) { return x.difficulty - y.difficulty; });
+      if (cands.length) return cands[0].id;
+      return recs.length ? recs[0].providerId : 'local';
+    }
+    function combo(tier, slotDefs) {
+      var used = [], slots = [];
+      slotDefs.forEach(function (def) {
+        var pid = def.providerId || bestForPurpose(def.purpose, def.budget, used);
+        if (pid !== 'local') used.push(pid);
+        slots.push({ providerId: pid, roles: def.roles, why: def.why });
+      });
+      var covered = [];
+      slots.forEach(function (s) { s.roles.forEach(function (r) { if (covered.indexOf(r) < 0) covered.push(r); }); });
+      return { tier: tier, count: slots.filter(function (s) { return s.providerId !== 'local'; }).length,
+               slots: slots, coveredRoles: covered };
+    }
+    return [
+      combo('free', [
+        { purpose: 'all', budget: 'free', roles: ['創意教練', '編劇', '分鏡', '審核'], why: 'freeText' },
+        { providerId: 'local', roles: ['畫面生成', '影片', '旁白'], why: 'localMedia' }
+      ]),
+      combo('balanced', [
+        { purpose: 'script', roles: ['創意教練', '編劇', '分鏡', '審核'], why: 'scriptStrength' },
+        { purpose: 'image', roles: ['畫面生成'], why: 'imageStrength' },
+        { purpose: 'voice', roles: ['旁白', '影片'], why: 'voiceStrength' }
+      ]),
+      combo('pro', [
+        { purpose: 'script', budget: 'pro', roles: ['創意教練', '編劇'], why: 'scriptStrength' },
+        { purpose: 'review', budget: 'pro', roles: ['分鏡', '審核'], why: 'reviewStrength' },
+        { purpose: 'image', budget: 'pro', roles: ['畫面生成'], why: 'imageStrength' },
+        { purpose: 'video', budget: 'pro', roles: ['影片'], why: 'videoStrength' },
+        { purpose: 'voice', budget: 'pro', roles: ['旁白'], why: 'voiceStrength' }
+      ])
+    ];
+  }
+  /* Per-task routing: which saved agent should handle a task, and why.
+     Prefers a direct-role agent from a provider strong at that task. */
+  var TASK_ROLE = { script: '編劇', coach: '創意教練', storyboard: '分鏡', image: '畫面生成',
+                    video: '影片', voice: '旁白', review: '審核' };
+  function routeTask(task, keys) {
+    var role = TASK_ROLE[task] || '通用';
+    var list = (keys || []).filter(function (k) { return k.enabled !== false; });
+    var direct = list.filter(function (k) { return keyRoles(k).indexOf(role) >= 0; });
+    var general = list.filter(function (k) { return keyRoles(k).indexOf('通用') >= 0; });
+    var pool = direct.length ? direct : general;
+    if (!pool.length) return { task: task, role: role, providerId: 'local', keyName: '', why: 'localFallback' };
+    pool.sort(function (x, y) {
+      var px = providerById(x.provider), py = providerById(y.provider);
+      var sx = px && px.purposes.indexOf(task === 'coach' || task === 'storyboard' ? 'script' : task) >= 0 ? 1 : 0;
+      var sy = py && py.purposes.indexOf(task === 'coach' || task === 'storyboard' ? 'script' : task) >= 0 ? 1 : 0;
+      return sy - sx;
+    });
+    var chosen = pool[0];
+    return { task: task, role: role, providerId: chosen.provider || 'custom', keyName: chosen.name,
+             why: direct.length ? 'directRole' : 'viaGeneral' };
   }
   function signupSteps(providerId) {
     var pr = providerById(providerId);
@@ -483,11 +577,13 @@
     return recs.slice(0, 3);
   }
 
-  function validateKeyEntry(entry, existing) {
+  function validateKeyEntry(entry, existing, slots) {
     var errors = [];
     if (!entry.name) errors.push('請填名稱');
     if (!entry.key || entry.key.length < 8) errors.push('Key 太短，請檢查');
-    if (existing && existing.length >= MAX_KEYS && !entry.id) errors.push('最多 ' + MAX_KEYS + ' 個 Key');
+    var info = keySlotInfo(existing || [], slots);
+    if (existing && existing.length >= MAX_KEYS && !entry.id) errors.push('最多 ' + MAX_KEYS + ' 個 Agent');
+    else if (existing && existing.length >= info.slots && !entry.id) errors.push('slots-full');
     if (entry.baseUrl && !/^https:\/\//.test(entry.baseUrl)) errors.push('Base URL 要用 https:// 開頭');
     return errors;
   }
@@ -553,8 +649,90 @@
     return bytes;
   }
 
+
+  /* ---------- upload / sharing guide (user uploads themselves; we never
+     collect passwords or upload user work automatically) ---------- */
+  var UPLOAD_PLATFORMS = [
+    { id: 'youtube', label: 'YouTube', kinds: ['video'], aspects: ['16:9', '9:16'],
+      steps: ['openApp', 'uploadFile', 'titleDesc', 'audience', 'visibility', 'publish'] },
+    { id: 'instagram', label: 'Instagram', kinds: ['video', 'image'], aspects: ['9:16', '1:1', '4:5'],
+      steps: ['openApp', 'uploadFile', 'captionTags', 'cover', 'publish'] },
+    { id: 'xiaohongshu', label: '小紅書', kinds: ['video', 'image'], aspects: ['9:16', '4:5', '1:1'],
+      steps: ['openApp', 'uploadFile', 'titleDesc', 'tags', 'publish'] },
+    { id: 'whatsapp', label: 'WhatsApp 分享', kinds: ['video', 'image'], aspects: ['9:16', '16:9', '1:1', '4:5'],
+      steps: ['openApp', 'pickChat', 'attachFile', 'sendNote'] },
+    { id: 'cloud', label: '雲端私人收藏', kinds: ['video', 'image'], aspects: ['9:16', '16:9', '1:1', '4:5', 'a4'],
+      steps: ['openCloud', 'uploadFile', 'checkPrivate', 'backup'] }
+  ];
+  function recommendUpload(project) {
+    var p = project || {}, brief = p.brief || {};
+    var kind = p.outputType === 'image' ? 'image' : 'video';
+    var family = /家庭|回憶|婆婆|爺爺|孫|小朋友|生日/.test((brief.purpose || '') + (p.idea || '')) ||
+                 p.ageMode === 'child' || p.ageMode === 'elder';
+    var scored = UPLOAD_PLATFORMS.map(function (pl) {
+      var score = 0, reasons = [];
+      if (pl.kinds.indexOf(kind) >= 0) score += 30; else score -= 50;
+      if (pl.aspects.indexOf(brief.aspect) >= 0) { score += 20; reasons.push('aspect'); }
+      if (family && (pl.id === 'whatsapp' || pl.id === 'cloud')) { score += 40; reasons.push('familyPrivate'); }
+      if (family && pl.id === 'youtube') reasons.push('unlisted');
+      if (/教學|資訊/.test(brief.purpose || '') && pl.id === 'youtube') { score += 25; reasons.push('teaching'); }
+      if (/社交|廣告|產品/.test(brief.purpose || '') && (pl.id === 'instagram' || pl.id === 'xiaohongshu')) { score += 25; reasons.push('social'); }
+      if (kind === 'video' && brief.aspect === '9:16' && (brief.durationSec || 60) <= 180 && pl.id === 'youtube') reasons.push('shorts');
+      return { platformId: pl.id, score: score, reasons: reasons, privateDefault: family };
+    }).filter(function (x) { return x.score > 0; });
+    scored.sort(function (x, y) { return y.score - x.score; });
+    return scored.slice(0, 3);
+  }
+  function buildUploadText(project, platformId) {
+    var p = project || {}, brief = p.brief || {};
+    var title = (p.name && p.name !== '未命名項目') ? p.name : (p.idea || '我的作品').slice(0, 40);
+    var tags = ['#一站式製作中心', '#' + (brief.purpose || '香港創作'), '#香港創作'];
+    if (platformId === 'xiaohongshu') tags.push('#短片', '#創作日常');
+    if (platformId === 'instagram') tags.push('#reels', '#hkcreator');
+    return { title: title, description: (p.idea || '') + '\n\n用一站式影片／圖片製作中心製作。',
+             tags: tags.join(' ') };
+  }
+
+  /* ---------- media storage split/merge (IndexedDB migration) ----------
+     Project metadata stays in localStorage; heavy image/audio data URLs
+     move to IndexedDB. Pure functions so migration is testable. */
+  function splitProjectMedia(project) {
+    var media = {};
+    var meta = JSON.parse(JSON.stringify(project || {}, function (k, v) { return v; }));
+    ['shots', 'imageItems'].forEach(function (listName) {
+      (meta[listName] || []).forEach(function (item) {
+        ['imageData', 'narrationAudio'].forEach(function (field) {
+          if (item[field]) {
+            var mid = meta.id + ':' + item.id + ':' + field;
+            media[mid] = item[field];
+            item[field] = '';
+            item[field + 'Ref'] = mid;
+          }
+        });
+      });
+    });
+    return { meta: meta, media: media };
+  }
+  function mergeProjectMedia(meta, media) {
+    var p = JSON.parse(JSON.stringify(meta || {}));
+    ['shots', 'imageItems'].forEach(function (listName) {
+      (p[listName] || []).forEach(function (item) {
+        ['imageData', 'narrationAudio'].forEach(function (field) {
+          var ref = item[field + 'Ref'];
+          if (ref && media && media[ref]) item[field] = media[ref];
+        });
+      });
+    });
+    return p;
+  }
+  function projectHasInlineMedia(project) {
+    return ['shots', 'imageItems'].some(function (listName) {
+      return ((project || {})[listName] || []).some(function (it) { return it.imageData || it.narrationAudio; });
+    });
+  }
+
   var api = {
-    VERSION: VERSION, MAX_KEYS: MAX_KEYS, AGE_MODES: AGE_MODES, OUTPUT_TYPES: OUTPUT_TYPES, STYLES: STYLES,
+    VERSION: VERSION, MAX_KEYS: MAX_KEYS, DEFAULT_KEY_SLOTS: DEFAULT_KEY_SLOTS, AGE_MODES: AGE_MODES, OUTPUT_TYPES: OUTPUT_TYPES, STYLES: STYLES,
     PURPOSES: PURPOSES, ASPECTS: ASPECTS, IMAGE_USES: IMAGE_USES, KEY_ROLES: KEY_ROLES, PROVIDERS: PROVIDERS,
     INSPIRATION: INSPIRATION, GUIDED_QUESTIONS: GUIDED_QUESTIONS, SCAMPER: SCAMPER, DAILY_TOPICS: DAILY_TOPICS,
     CONSTRAINTS: CONSTRAINTS, CAMERAS: CAMERAS, TRANSITIONS: TRANSITIONS, PLATFORMS: PLATFORMS,
@@ -569,7 +747,10 @@
     validateKeyEntry: validateKeyEntry, maskKey: maskKey, estimateCost: estimateCost,
     providerById: providerById, AGENT_QUESTIONS: AGENT_QUESTIONS, PURPOSE_ROLE: PURPOSE_ROLE,
     recommendAgents: recommendAgents, detectProvider: detectProvider,
-    roleCoverage: roleCoverage, signupSteps: signupSteps,
+    roleCoverage: roleCoverage, signupSteps: signupSteps, keyRoles: keyRoles, keySlotInfo: keySlotInfo,
+    recommendCombos: recommendCombos, routeTask: routeTask, TASK_ROLE: TASK_ROLE,
+    UPLOAD_PLATFORMS: UPLOAD_PLATFORMS, recommendUpload: recommendUpload, buildUploadText: buildUploadText,
+    splitProjectMedia: splitProjectMedia, mergeProjectMedia: mergeProjectMedia, projectHasInlineMedia: projectHasInlineMedia,
     missingGuidance: missingGuidance, crc32: crc32, makeZip: makeZip, dataUrlToBytes: dataUrlToBytes
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

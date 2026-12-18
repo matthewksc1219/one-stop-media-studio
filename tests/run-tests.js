@@ -78,12 +78,35 @@ test('export strips secrets recursively', () => {
   const p = Core.newProject(); p.apiKey = 'should-not-export';
   assert.ok(!Core.exportProjectJSON(p).includes('should-not-export'));
 });
-test('key validation + max 10 + mask', () => {
+test('key slots: default 5, expandable to 10, never over 10', () => {
+  assert.strictEqual(Core.DEFAULT_KEY_SLOTS, 5);
+  assert.strictEqual(Core.MAX_KEYS, 10);
+  const five = Array.from({ length: 5 }, (_, i) => ({ id: i }));
+  // 6th key blocked at default slots with slots-full signal
+  assert.ok(Core.validateKeyEntry({ name: 'a', key: '123456789', baseUrl: 'https://x' }, five, 5).includes('slots-full'));
+  // after adding a slot it fits
+  assert.strictEqual(Core.validateKeyEntry({ name: 'a', key: '123456789', baseUrl: 'https://x' }, five, 6).length, 0);
+  const ten = Array.from({ length: 10 }, (_, i) => ({ id: i }));
+  assert.ok(Core.validateKeyEntry({ name: 'a', key: '123456789', baseUrl: 'https://x' }, ten, 10).some(e => e.includes('10')));
+  // existing users with >5 keys keep them: slot info grows to fit, nothing disabled
+  const info = Core.keySlotInfo(Array.from({ length: 7 }, (_, i) => ({ id: i })), 5);
+  assert.strictEqual(info.slots, 7); assert.strictEqual(info.count, 7);
+  assert.strictEqual(Core.keySlotInfo([], 5).canAddSlot, true);
+  assert.strictEqual(Core.keySlotInfo([], 10).canAddSlot, false);
   assert.ok(Core.validateKeyEntry({ name: '', key: 'short' }, []).length >= 2);
-  const many = Array.from({ length: 10 }, (_, i) => ({ id: i }));
-  assert.ok(Core.validateKeyEntry({ name: 'a', key: '123456789', baseUrl: 'https://x' }, many).some(e => e.includes('10')));
   assert.ok(Core.validateKeyEntry({ name: 'a', key: '123456789', baseUrl: 'http://x' }, []).length);
   assert.strictEqual(Core.maskKey('sk-1234567890abcd'), 'sk-••••abcd');
+});
+test('multi-role agent covers several roles (5 agents, 7 roles)', () => {
+  const keys = [
+    { name: 'Text', roles: ['創意教練', '編劇', '分鏡', '審核'], provider: 'groq' },
+    { name: 'Img', roles: ['畫面生成'], provider: 'siliconflow' },
+    { name: 'Voice', roles: ['旁白', '影片'], provider: 'elevenlabs' }
+  ];
+  const cov = Core.roleCoverage(keys);
+  assert.ok(cov.every(c => c.status === 'direct'), JSON.stringify(cov));
+  assert.deepStrictEqual(Core.keyRoles({ role: '編劇' }), ['編劇']);
+  assert.deepStrictEqual(Core.keyRoles({ roles: ['編劇', '審核'], role: '編劇' }), ['編劇', '審核']);
 });
 test('zip writer produces valid store zip', () => {
   const zip = Core.makeZip([
@@ -179,7 +202,65 @@ test('provider links are official domains only', () => {
   });
   assert.strictEqual(Core.providerById('gemini').hkUnsupported, true);
 });
-test('version is 1.1.0', () => assert.strictEqual(Core.VERSION, '1.1.0'));
+test('version is 1.2.0', () => assert.strictEqual(Core.VERSION, '1.2.0'));
+test('recommended combos 1/3/5 with strengths split', () => {
+  const combos = Core.recommendCombos({ region: 'hk', budget: 'low', tech: 'beginner' });
+  assert.deepStrictEqual(combos.map(c => c.tier), ['free', 'balanced', 'pro']);
+  assert.strictEqual(combos[0].count, 1);
+  assert.strictEqual(combos[1].count, 3);
+  assert.strictEqual(combos[2].count, 5);
+  combos.forEach(c => {
+    assert.strictEqual(c.coveredRoles.length, 7, c.tier);
+    assert.ok(!c.slots.some(s => s.providerId === 'gemini'), 'no Gemini for HK');
+    c.slots.forEach(s => assert.ok(s.why && s.roles.length));
+  });
+  const nocard = Core.recommendCombos({ region: 'nocard', budget: 'free' });
+  nocard.forEach(c => c.slots.forEach(s =>
+    assert.notStrictEqual(Core.providerById(s.providerId).card, 'yes', s.providerId)));
+});
+test('every provider declares strength + best-for', () => {
+  Core.PROVIDERS.forEach(pr => {
+    assert.ok(pr.strength && pr.bestFor, pr.id);
+    ['zh-Hant', 'zh-Hans', 'en'].forEach(lang =>
+      assert.ok(I18n.STRINGS['strength.' + pr.id][lang] && I18n.STRINGS['bestfor.' + pr.id][lang], pr.id + lang));
+  });
+});
+test('per-task routing picks direct role, else local', () => {
+  const keys = [{ name: 'SF', roles: ['畫面生成', '編劇'], provider: 'siliconflow' }];
+  const r = Core.routeTask('image', keys);
+  assert.strictEqual(r.providerId, 'siliconflow'); assert.strictEqual(r.why, 'directRole');
+  assert.strictEqual(Core.routeTask('voice', keys).providerId, 'local');
+  assert.strictEqual(Core.routeTask('voice', [{ name: 'G', role: '通用', provider: 'openai' }]).why, 'viaGeneral');
+});
+test('upload guide recommends private for family, text template', () => {
+  const p = Core.newProject({ idea: '婆婆生日家庭回憶', outputType: 'video' });
+  p.brief.purpose = '家庭回憶'; p.brief.aspect = '9:16';
+  const recs = Core.recommendUpload(p);
+  assert.ok(['whatsapp', 'cloud'].includes(recs[0].platformId), recs[0].platformId);
+  assert.strictEqual(recs[0].privateDefault, true);
+  const teach = Core.newProject({ idea: '認字教學示範' });
+  teach.brief.purpose = '教學講解'; teach.brief.aspect = '16:9';
+  assert.strictEqual(Core.recommendUpload(teach)[0].platformId, 'youtube');
+  const txt = Core.buildUploadText(p, 'youtube');
+  assert.ok(txt.title && txt.description && txt.tags.includes('#'));
+  Core.UPLOAD_PLATFORMS.forEach(pl => pl.steps.forEach(st =>
+    assert.ok(I18n.STRINGS['upload.step.' + st], st)));
+});
+test('media split/merge migration roundtrip', () => {
+  const p = Core.newProject({ idea: 'x' });
+  p.shots = [{ id: 's1', imageData: 'data:image/png;base64,AAA', narrationAudio: 'data:audio/wav;base64,BBB' }];
+  p.imageItems = [{ id: 'i1', imageData: 'data:image/png;base64,CCC' }];
+  assert.strictEqual(Core.projectHasInlineMedia(p), true);
+  const split = Core.splitProjectMedia(p);
+  assert.strictEqual(Core.projectHasInlineMedia(split.meta), false);
+  assert.strictEqual(Object.keys(split.media).length, 3);
+  const merged = Core.mergeProjectMedia(split.meta, split.media);
+  assert.strictEqual(merged.shots[0].imageData, 'data:image/png;base64,AAA');
+  assert.strictEqual(merged.shots[0].narrationAudio, 'data:audio/wav;base64,BBB');
+  assert.strictEqual(merged.imageItems[0].imageData, 'data:image/png;base64,CCC');
+  // missing media (e.g. cleared IndexedDB) merges honestly without crash
+  assert.strictEqual(Core.mergeProjectMedia(split.meta, {}).shots[0].imageData, '');
+});
 
 console.log('i18n completeness');
 test('all UI strings have zh-Hant / zh-Hans / en', () => {
@@ -190,7 +271,7 @@ test('all UI strings have zh-Hant / zh-Hans / en', () => {
     });
   });
   assert.strictEqual(missing.length, 0, 'missing: ' + missing.join(', '));
-  assert.ok(Object.keys(I18n.STRINGS).length >= 200);
+  assert.ok(Object.keys(I18n.STRINGS).length >= 500);
 });
 test('language switch + fallback', () => {
   I18n.setLang('en'); assert.strictEqual(I18n.t('common.next'), 'Next');
@@ -228,6 +309,33 @@ test('agent guide wired into UI with child guard', () => {
     assert.ok(app.includes(fn), fn));
   assert.ok(app.includes("view === 'agent'"), 'agent view routed');
   assert.ok(app.includes('wizAgentGuide'), 'wizard key step entry');
+});
+
+console.log('i18n coverage + layout audit');
+test('app.js Chinese UI literals mostly moved to i18n table', () => {
+  const app = fs.readFileSync(path.join(root, 'js/app.js'), 'utf8');
+  const lits = app.match(/'[^'\n]*[\u4e00-\u9fff][^'\n]*'/g) || [];
+  console.log('    remaining Chinese literals in app.js: ' + lits.length +
+    ' (internal role/filter IDs, example content, data values)');
+  assert.ok(lits.length <= 60, 'too many untranslated literals: ' + lits.length);
+  // no long UI sentences left outside the string table
+  const long = lits.filter(l => l.length > 40);
+  assert.strictEqual(long.length, 0, long.join(' | '));
+});
+test('CSS spacious responsive layout (mobile/tablet/desktop)', () => {
+  const css = fs.readFileSync(path.join(root, 'css/app.css'), 'utf8');
+  assert.ok(css.includes('@media(max-width:720px)'), 'mobile breakpoint');
+  assert.ok(css.includes('@media(min-width:721px) and (max-width:1024px)'), 'tablet breakpoint');
+  assert.ok(css.includes('max-width:1040px'), 'desktop container');
+  assert.ok(css.includes('.rolechecks') && css.includes('.slotdot') && css.includes('.uploadcard'));
+  const fixed = css.replace(/max-width:[^;]+/g, '').replace(/min-width:640px/g, '');
+  assert.ok(!/(^|[^-])width:\s*(3[2-9]\d|[4-9]\d\d)px/.test(fixed), 'no wide fixed widths');
+});
+test('v1.2 UI wired: slots, combos, routing, upload, IndexedDB', () => {
+  const app = fs.readFileSync(path.join(root, 'js/app.js'), 'utf8');
+  ['slotsHtml', 'combosHtml', 'advantageTableHtml', 'routingHtml', 'uploadGuideHtml',
+   'indexedDB', 'migrateMedia', 'splitProjectMedia', 'data-gf-role', 'addSlot'].forEach(fn =>
+    assert.ok(app.includes(fn), fn));
 });
 
 console.log('Secret scan');
