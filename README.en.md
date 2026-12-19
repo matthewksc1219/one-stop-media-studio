@@ -120,4 +120,4 @@ Structure: `index.html` + `css/app.css` + `js/core.js` (testable core logic) + `
 
 ## Licence
 
-All rights reserved; formal licence to be decided. See [LICENSE](LICENSE). Referenced platform trademarks belong to their owners; this studio is not affiliated with or endorsed by them.
+Open source under the MIT License. See [LICENSE](LICENSE): free for anyone to use. Referenced platform trademarks belong to their owners; this studio is not affiliated with or endorsed by them.

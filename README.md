@@ -112,4 +112,4 @@ python3 scripts/automate.py # 一鍵：檢查、測試、打包 zip、SHA-256、
 
 ## 授權
 
-保留所有權利，正式授權待定，見 [LICENSE](LICENSE)。參考平台商標屬其擁有人，本中心同該等公司無隸屬或認可關係。
+本項目以 MIT License 開源，見 [LICENSE](LICENSE)：免費、任何人可用。參考平台商標屬其擁有人，本中心同該等公司無隸屬或認可關係。
