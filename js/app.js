@@ -176,13 +176,52 @@
     });
   }
 
+  /* Stock search with the user's own free key (Pexels/Pixabay). Results link
+     to the official page so licence + download stay with the provider;
+     nothing is embedded or shared by this studio. */
+  function stockSearch(p, query) {
+    var k = keyForRole('素材');
+    if (!k || !k.key) return Promise.reject(new Error('no-stock-key'));
+    var isPhoto = p.outputType === 'image';
+    var q = encodeURIComponent(query);
+    if (k.provider === 'pixabay') {
+      var url = 'https://pixabay.com/api/' + (isPhoto ? '' : 'videos/') +
+        '?key=' + encodeURIComponent(k.key) + '&q=' + q + '&per_page=6&safesearch=true';
+      return fetch(url).then(function (r) { if (!r.ok) return httpError(r); return r.json(); })
+        .then(function (j) {
+          return (j.hits || []).map(function (h) {
+            return { source: 'Pixabay', author: h.user || '', pageUrl: h.pageURL,
+                     thumb: h.webformatURL || h.previewURL || (h.videos && h.videos.tiny && h.videos.tiny.thumbnail) || '' };
+          });
+        });
+    }
+    /* Pexels (default stock provider) */
+    var purl = 'https://api.pexels.com/' + (isPhoto ? 'v1/search' : 'videos/search') +
+      '?query=' + q + '&per_page=6';
+    return fetch(purl, { headers: { 'Authorization': k.key } })
+      .then(function (r) { if (!r.ok) return httpError(r); return r.json(); })
+      .then(function (j) {
+        if (isPhoto) return (j.photos || []).map(function (ph) {
+          return { source: 'Pexels', author: ph.photographer || '', pageUrl: ph.url,
+                   thumb: ph.src && (ph.src.medium || ph.src.small) || '' };
+        });
+        return (j.videos || []).map(function (v) {
+          return { source: 'Pexels', author: (v.user && v.user.name) || '', pageUrl: v.url, thumb: v.image || '' };
+        });
+      });
+  }
+
   /* ---------- speech ---------- */
   function speak(text) {
     if (!('speechSynthesis' in window)) { toast(t('error.noVoice')); return; }
     speechSynthesis.cancel();
     var u = new SpeechSynthesisUtterance(text);
     u.lang = I18n.getLang() === 'en' ? 'en-US' : I18n.getLang() === 'zh-Hans' ? 'zh-CN' : 'zh-HK';
-    u.rate = settings.ageMode === 'elder' ? 0.85 : 1;
+    /* Narration voice preset (simple-mode cards in the audio step). */
+    var p = project();
+    var preset = Core.voicePresetById(p && p.settings && p.settings.voicePreset);
+    u.rate = settings.ageMode === 'elder' ? Math.min(preset.rate, 0.85) : preset.rate;
+    u.pitch = preset.pitch;
     speechSynthesis.speak(u);
   }
   function listen(onText) {
@@ -708,11 +747,40 @@
       (item.imageData ? '<a class="btn" download="' + esc(item.title) + '.png" href="' + item.imageData + '">⬇ PNG</a>' : '') +
       '</div><div data-item-msg="' + kind + ':' + i + '"></div></div>';
   }
+  /* Stock keywords per scene (v1.4.0): copy to official sites, or search
+     with the user's own free Pexels/Pixabay key. Hidden in child mode
+     (external links + keys). No built-in/shared key is ever used. */
+  function stockKeywordsHtml(p) {
+    if (isChild()) return '';
+    var rows = Core.stockKeywordsForProject(p);
+    if (!rows.length) return '';
+    var kind = p.outputType === 'image' ? 'photo' : 'video';
+    var hasStockKey = !!keyForRole('素材');
+    return '<div class="card"><h2>🎞️ ' + esc(t('stock.title')) + '</h2>' +
+      '<p class="muted">' + esc(t('stock.note')) + '</p>' +
+      '<div class="notice warnbox">' + esc(t('resources.safety')) + '<br>' + esc(t('stock.noSharedKey')) + '</div>' +
+      rows.map(function (r) {
+        var urls = Core.stockSearchUrls(r.query, kind);
+        return '<div class="shot"><strong>' + esc(r.title) + '</strong>' +
+          '<div class="btnrow">' + r.keywords.map(function (k) {
+            return '<span class="chip">' + esc(k) + '</span>';
+          }).join('') + '</div>' +
+          '<div class="btnrow">' +
+          '<button type="button" class="btn" data-copy-stock="' + r.index + '">📋 ' + esc(t('stock.copy')) + '</button>' +
+          '<a class="btn" href="' + esc(urls.pexels) + '" target="_blank" rel="noopener noreferrer">' + esc(t('stock.searchPexels')) + '</a>' +
+          '<a class="btn" href="' + esc(urls.pixabay) + '" target="_blank" rel="noopener noreferrer">' + esc(t('stock.searchPixabay')) + '</a>' +
+          (hasStockKey
+            ? '<button type="button" class="btn" data-stock-search="' + r.index + '">🔍 ' + esc(t('stock.withKey')) + '</button>'
+            : '<button type="button" class="btn" data-stock-apply="pexels">🔑 ' + esc(t('stock.applyKey')) + ' (Pexels)</button>' +
+              '<button type="button" class="btn" data-stock-apply="pixabay">🔑 ' + esc(t('stock.applyKey')) + ' (Pixabay)</button>') +
+          '</div><div data-stock-results="' + r.index + '"></div></div>';
+      }).join('') + '</div>';
+  }
   function stepVisuals(p) {
     var isImage = p.outputType === 'image';
     var items = isImage ? p.imageItems : p.shots;
     var kind = isImage ? 'image' : 'shot';
-    return '<div class="card"><h2>' + esc(t('step.visuals')) + '</h2>' +
+    return stockKeywordsHtml(p) + '<div class="card"><h2>' + esc(t('step.visuals')) + '</h2>' +
       '<div class="notice">' + esc(t('image.localNote')) + '</div>' +
       t('ui.genAllLocal') +
       (!isChild() ? t('ui.genAllAi') : '') +
@@ -732,6 +800,13 @@
       '<label class="field"><span>' + esc(t('field.musicUpload')) + '</span><input type="file" id="musicFile" accept="audio/*"></label>' +
       '<label class="field"><span><input type="checkbox" id="subtitlesOn" style="width:auto" ' + (p.settings.subtitles ? 'checked' : '') + '> ' + esc(t('field.subtitlesOn')) + '</span></label>' +
       t('ui.voiceNote') +
+      '<h3>🎙️ ' + esc(t('voice.presetTitle')) + '</h3><div class="grid cols3">' +
+      Core.VOICE_PRESETS.map(function (v) {
+        var current = Core.voicePresetById(p.settings && p.settings.voicePreset).id === v.id;
+        return '<button type="button" class="bigcard" data-voice-preset="' + v.id + '" aria-pressed="' + current + '">' +
+          '<span class="t">' + esc(t('voice.preset.' + v.id)) + '</span></button>';
+      }).join('') + '</div>' +
+      '<div class="btnrow"><button type="button" class="btn" id="voicePreview">🔊 ' + esc(t('voice.preview')) + '</button></div>' +
       p.shots.map(function (s, i) {
         return t('ui.shotPre') + (i + 1) + '</strong><p>' + esc(s.narration) + '</p>' +
           '<div class="btnrow"><button type="button" class="btn" data-speak-shot="' + i + t('ui.readPreview') +
@@ -991,7 +1066,48 @@
     }
     var tv = $('#toVideo'); if (tv) tv.addEventListener('click', toVideo);
     var tv2 = $('#toVideo2'); if (tv2) tv2.addEventListener('click', toVideo);
+    /* stock keywords */
+    $$('[data-copy-stock]').forEach(function (b) { b.addEventListener('click', function () {
+      var row = Core.stockKeywordsForProject(p)[Number(b.dataset.copyStock)];
+      if (row) { navigator.clipboard.writeText(row.query); toast(t('common.copied')); }
+    }); });
+    $$('[data-stock-apply]').forEach(function (b) { b.addEventListener('click', function () {
+      collectStudio();
+      guide = { step: 0, phase: 'signup', answers: {}, role: '素材', providerId: b.dataset.stockApply,
+                checked: {}, returnTo: 'keys' };
+      pastePrefill = { providerId: b.dataset.stockApply, role: '素材', roles: ['素材'] };
+      view = 'agent'; render();
+    }); });
+    $$('[data-stock-search]').forEach(function (b) { b.addEventListener('click', function () {
+      collectStudio();
+      var idx = Number(b.dataset.stockSearch);
+      var row = Core.stockKeywordsForProject(p)[idx];
+      var box = document.querySelector('[data-stock-results="' + idx + '"]');
+      if (!row || !box) return;
+      box.innerHTML = '<p class="muted">' + esc(t('stock.searching')) + '</p>';
+      stockSearch(p, row.query).then(function (results) {
+        if (!results.length) { box.innerHTML = '<div class="notice">' + esc(t('stock.noResults')) + '</div>'; return; }
+        box.innerHTML = '<p class="muted small">' + esc(t('stock.pickNote')) + '</p><div class="grid cols3">' +
+          results.map(function (r) {
+            return '<a class="bigcard" href="' + esc(r.pageUrl) + '" target="_blank" rel="noopener noreferrer">' +
+              (r.thumb ? '<img class="thumb" alt="" src="' + esc(r.thumb) + '">' : '') +
+              '<span class="d">' + esc(r.source) + (r.author ? ' · ' + esc(r.author) : '') + ' ↗</span></a>';
+          }).join('') + '</div>';
+      }).catch(function () {
+        box.innerHTML = '<div class="notice warnbox">' + esc(t('stock.searchFail')) + '</div>';
+      });
+    }); });
     /* audio */
+    $$('[data-voice-preset]').forEach(function (b) { b.addEventListener('click', function () {
+      collectStudio();
+      p.settings = p.settings || {};
+      p.settings.voicePreset = b.dataset.voicePreset;
+      saveProjects(); render();
+      if (p.shots[0]) speak(p.shots[0].narration);
+    }); });
+    var vp = $('#voicePreview'); if (vp) vp.addEventListener('click', function () {
+      if (p.shots[0]) speak(p.shots[0].narration);
+    });
     $$('[data-speak-shot]').forEach(function (b) { b.addEventListener('click', function () { speak(p.shots[Number(b.dataset.speakShot)].narration); }); });
     $$('[data-record-shot]').forEach(function (b) { b.addEventListener('click', function () { recordNarration(p, Number(b.dataset.recordShot), b); }); });
     var mf = $('#musicFile'); if (mf) mf.addEventListener('change', function () {
@@ -1022,6 +1138,9 @@
       var out = { comfy: Core.comfyPack(p), mpt: Core.moneyPrinterConfig(p), remotion: Core.remotionProps(p), ffmpeg: Core.ffmpegCommands(p) }[b.dataset.interop];
       var pre = $('#interopOut'); pre.hidden = false; pre.textContent = out;
       navigator.clipboard.writeText(out); toast(t('common.copied'));
+    }); });
+    $$('[data-interop-dl]').forEach(function (b) { b.addEventListener('click', function () {
+      if (b.dataset.interopDl === 'mpt') downloadText('config.toml', Core.moneyPrinterConfig(p));
     }); });
     var up = $('#unitPrice'); if (up) up.addEventListener('input', function () {
       var n = (p.outputType === 'image' ? p.imageItems.length : p.shots.length);
@@ -1150,14 +1269,16 @@
   /* ---------- resources ---------- */
   var resFilter = '全部';
   function viewResources() {
-    var routes = ['全部', '免費優先', '本地免費', '本地 GPU', '自帶帳戶', '專業付費'];
+    var routes = ['全部', '免費優先', '本地免費', '本地 GPU', '自帶帳戶', '專業付費', '參考借鑑'];
     var list = Core.PLATFORMS.filter(function (pl) { return resFilter === '全部' || pl.route === resFilter; });
     return '<h1>🧭 ' + esc(t('resources.title')) + '</h1><div class="notice">' + esc(t('resources.note')) + '</div>' +
+      '<div class="notice warnbox">' + esc(t('resources.safety')) + '</div>' +
       '<div class="steps">' + routes.map(function (r) {
         return '<button type="button" data-resfilter="' + r + '"' + (resFilter === r ? ' aria-current="step"' : '') + '>' + esc(r) + '</button>';
       }).join('') + '</div>' +
       '<div class="grid cols2">' + list.map(function (pl) {
-        return '<div class="card"><h3>' + esc(pl.name) + '</h3><dl class="kv">' +
+        return '<div class="card"><h3>' + esc(pl.name) + (pl.warn ? ' ⚠️' : '') + '</h3>' +
+          (pl.warn ? '<div class="notice warnbox">' + esc(t('resources.safety')) + '</div>' : '') + '<dl class="kv">' +
           t('ui.resStep') + esc(pl.step) + t('ui.resRoute') + esc(pl.route) + '</dd>' +
           t('ui.resStrength') + esc(pl.strength) + t('ui.resLimit') + esc(pl.limit) + '</dd>' +
           t('ui.resLicense') + esc(pl.license) + '</dd></dl>' +
@@ -1182,6 +1303,7 @@
       '影片': { 'zh-Hans': '影片', en: 'Video' },
       '旁白': { 'zh-Hans': '旁白', en: 'Voice-over' },
       '審核': { 'zh-Hans': '审核', en: 'Review' },
+      '素材': { 'zh-Hans': '素材', en: 'Stock media' },
       '通用': { 'zh-Hans': '通用', en: 'General' }
     };
     var m = map[role];
@@ -1197,6 +1319,7 @@
   function authHeaders(providerId, key) {
     if (providerId === 'elevenlabs') return { 'xi-api-key': key };
     if (providerId === 'fal') return { 'Authorization': 'Key ' + key };
+    if (providerId === 'pexels') return { 'Authorization': key };
     return { 'Authorization': 'Bearer ' + key };
   }
   /* Test a key directly from the browser. Resolves {ok, status} or {ok:null}
@@ -1205,6 +1328,12 @@
   function testKeyConnection(entry) {
     var pr = Core.providerById(entry.provider);
     var testPath = pr ? pr.testPath : '/models';
+    /* Pixabay authenticates by query parameter, not header. */
+    if (entry.provider === 'pixabay' && entry.key) {
+      return fetch('https://pixabay.com/api/?key=' + encodeURIComponent(entry.key) + '&q=nature&per_page=3')
+        .then(function (r) { return { ok: r.ok, status: r.status }; })
+        .catch(function () { return { ok: false, status: 0 }; });
+    }
     if (!testPath || !entry.baseUrl) return Promise.resolve({ ok: null });
     var headers = entry.key ? authHeaders(entry.provider, entry.key) : {};
     return fetch(entry.baseUrl.replace(/\/$/, '') + testPath, { headers: headers })
@@ -1254,7 +1383,7 @@
       }).join('') + '</select></label>' +
       '<div id="gfHkWarn"></div>' +
       '<fieldset class="field"><legend>' + esc(t('keys.multiRole')) + '</legend><div class="rolechecks">' +
-      Core.KEY_ROLES.map(function (r) {
+      Core.KEY_ROLES.concat(['素材']).map(function (r) {
         var checked = (pastePrefill.roles && pastePrefill.roles.indexOf(r) >= 0) || r === pastePrefill.role;
         return '<label class="chipcheck"><input type="checkbox" data-gf-role="' + esc(r) + '"' + (checked ? ' checked' : '') + '> ' + esc(roleLabel(r)) + '</label>';
       }).join('') + '</div></fieldset>' +
@@ -1693,7 +1822,7 @@
       '<h2>' + esc(t('keys.add')) + '（' + keys.length + '/' + keySlots().slots + '）</h2>' +
       '<label class="field"><span>' + esc(t('field.keyName')) + '</span><input id="kName" placeholder="OpenAI"></label>' +
       '<fieldset class="field"><legend>' + esc(t('keys.multiRole')) + '</legend><div class="rolechecks">' +
-      Core.KEY_ROLES.map(function (r) {
+      Core.KEY_ROLES.concat(['素材']).map(function (r) {
         return '<label class="chipcheck"><input type="checkbox" data-k-role="' + esc(r) + '"' + (r === '通用' ? ' checked' : '') + '> ' + esc(roleLabel(r)) + '</label>';
       }).join('') + '</div></fieldset>' +
       '<label class="field"><span>' + esc(t('field.provider')) + '</span><select id="kProvider">' +
@@ -1782,6 +1911,7 @@
       '<label class="field"><span><input type="checkbox" id="setSen" style="width:auto" ' + (settings.sen ? 'checked' : '') + '> ' + esc(t('settings.sen')) + '</span></label>' +
       '<div class="btnrow"><button type="button" class="btn primary" id="setSave">' + esc(t('common.save')) + '</button>' +
       '<button type="button" class="btn" id="setWizard">🧭 ' + esc(t('home.guide')) + '</button></div></div>' +
+      '<div class="card"><p class="muted">🕊️ ' + esc(t('settings.noAds')) + '</p></div>' +
       t('ui.privacyCard');
   }
   function bindSettings() {

@@ -192,7 +192,9 @@ test('provider links are official domains only', () => {
     'replicate.com', 'fal.ai', 'elevenlabs.io', 'klingai.com', 'runwayml.com', 'dev.runwayml.com',
     'aistudio.google.com',
     // local agents: official sites only
-    'ollama.com', 'lmstudio.ai', 'jan.ai', 'gpt4all.io', 'github.com', 'localai.io'];
+    'ollama.com', 'lmstudio.ai', 'jan.ai', 'gpt4all.io', 'github.com', 'localai.io',
+    // stock libraries: official sites only
+    'www.pexels.com', 'pixabay.com'];
   Core.PROVIDERS.forEach(pr => {
     [pr.signupUrl, pr.keysUrl].forEach(u => {
       if (!u) return;
@@ -204,7 +206,7 @@ test('provider links are official domains only', () => {
   });
   assert.strictEqual(Core.providerById('gemini').hkUnsupported, true);
 });
-test('version is 1.3.2', () => assert.strictEqual(Core.VERSION, '1.3.2'));
+test('version is 1.4.0', () => assert.strictEqual(Core.VERSION, '1.4.0'));
 test('recommended combos 1/3/5 with strengths split', () => {
   const combos = Core.recommendCombos({ region: 'hk', budget: 'low', tech: 'beginner' });
   assert.deepStrictEqual(combos.map(c => c.tier), ['free', 'privacy', 'balanced', 'pro']);
@@ -468,7 +470,7 @@ test('local UI wired: badge, install guide, no-key form, local/cloud column', ()
 });
 
 
-console.log('No-ads edition (v1.3.2)');
+console.log('No-ads edition (v1.3.2 decision, kept in v1.4.0)');
 test('no ad slots, ad config or paid no-ads toggle in code', () => {
   assert.strictEqual(Core.MONETIZATION, undefined);
   assert.strictEqual(Core.adsVisible, undefined);
@@ -488,6 +490,102 @@ test('no ad slots, ad config or paid no-ads toggle in code', () => {
 test('no-ads docs present in three languages', () => {
   const doc = fs.readFileSync(path.join(root, 'docs/MONETIZATION.md'), 'utf8');
   ['繁體中文', '简体中文', 'English', '冇廣告版', '无广告版', 'No-ads edition'].forEach(x => assert.ok(doc.includes(x), x));
+});
+
+console.log('Stock keywords + voice presets + Easy reference (v1.4.0)');
+test('stock keyword extraction maps Chinese scenes to English terms', () => {
+  const kw = Core.extractStockKeywords('婆婆同孫女去海邊睇日落，旁邊有隻貓');
+  assert.ok(kw.some(k => k.includes('seaside')), kw.join(','));
+  assert.ok(kw.some(k => k.includes('sunset')), kw.join(','));
+  assert.ok(kw.some(k => k.includes('cat')), kw.join(','));
+  assert.ok(kw.length <= 5);
+  assert.strictEqual(new Set(kw).size, kw.length, 'deduped');
+  const en = Core.extractStockKeywords('a happy dog running in the park');
+  assert.ok(en.includes('dog') && en.includes('park'), en.join(','));
+  assert.ok(Core.extractStockKeywords('').length >= 1, 'honest fallback, never empty');
+  const p = Core.newProject({ idea: '婆婆去茶餐廳飲咖啡' });
+  p.scenes = Core.generateScript(p); p.shots = Core.storyboardFromScenes(p);
+  const rows = Core.stockKeywordsForProject(p);
+  assert.strictEqual(rows.length, p.shots.length);
+  rows.forEach(r => assert.ok(r.keywords.length && r.query === r.keywords.join(' ')));
+});
+test('stock search urls are official Pexels/Pixabay pages', () => {
+  const v = Core.stockSearchUrls('ocean waves', 'video');
+  assert.strictEqual(v.pexels, 'https://www.pexels.com/search/videos/ocean%20waves/');
+  assert.strictEqual(v.pixabay, 'https://pixabay.com/videos/search/ocean%20waves/');
+  const ph = Core.stockSearchUrls('cat', 'photo');
+  assert.ok(ph.pexels.startsWith('https://www.pexels.com/search/'));
+  assert.ok(ph.pixabay.startsWith('https://pixabay.com/images/search/'));
+});
+test('stock providers are free own-key slots, never AI-recommended', () => {
+  ['pexels', 'pixabay'].forEach(id => {
+    const pr = Core.providerById(id);
+    assert.ok(pr, id);
+    assert.strictEqual(pr.kind, 'stock');
+    assert.strictEqual(pr.card, 'no');
+    assert.strictEqual(Core.isFreeStart(pr), true, id + ' free start');
+    assert.ok(pr.roles.includes('素材'));
+    assert.ok(pr.signupUrl.startsWith('https://'), id);
+  });
+  ['script', 'image', 'video', 'voice', 'review', 'all'].forEach(purpose => {
+    Core.recommendAgents({ purpose, budget: 'free', region: 'hk', tech: 'beginner', privacy: 'normal' })
+      .forEach(r => assert.ok(!['pexels', 'pixabay'].includes(r.providerId), purpose));
+  });
+  Core.recommendCombos({ region: 'hk', budget: 'low' }).forEach(c =>
+    c.slots.forEach(sl => assert.ok(!['pexels', 'pixabay'].includes(sl.providerId))));
+});
+test('config.toml export: structure + keywords, key fields empty, warning', () => {
+  const p = Core.newProject({ idea: '婆婆同孫女去海邊 "睇日落"' });
+  p.settings.voicePreset = 'slow';
+  p.scenes = Core.generateScript(p); p.shots = Core.storyboardFromScenes(p);
+  const cfg = Core.moneyPrinterConfig(p);
+  assert.ok(cfg.includes('[app]') && cfg.includes('[video]'));
+  assert.ok(cfg.includes('video_subject = '));
+  assert.ok(cfg.includes('video_aspect = "9:16"'));
+  assert.ok(cfg.includes('voice_rate = 0.8'), 'slow preset rate');
+  assert.ok(cfg.includes('openai_api_key = ""'), 'llm key empty');
+  assert.ok(cfg.includes('pexels_api_keys = []'), 'pexels keys empty');
+  assert.ok(cfg.includes('pixabay_api_keys = []'), 'pixabay keys empty');
+  assert.ok(cfg.includes('video_terms'), 'per-scene keywords');
+  assert.ok(cfg.includes('唔好分享'), 'share warning');
+  assert.ok(cfg.includes('唔好用任何共用'), 'no shared key warning');
+  assert.ok(!/sk-[A-Za-z0-9]{8,}/.test(cfg), 'no key material');
+  assert.ok(cfg.includes('\\"睇日落\\"'), 'quotes escaped in toml string');
+});
+test('voice presets: slow/normal/fast plain cards', () => {
+  assert.deepStrictEqual(Core.VOICE_PRESETS.map(v => v.id), ['slow', 'normal', 'fast']);
+  assert.ok(Core.voicePresetById('slow').rate < 1);
+  assert.strictEqual(Core.voicePresetById('normal').rate, 1);
+  assert.ok(Core.voicePresetById('fast').rate > 1);
+  assert.strictEqual(Core.voicePresetById('bogus').id, 'normal');
+  assert.strictEqual(Core.newProject().settings.voicePreset, 'normal');
+  Core.VOICE_PRESETS.forEach(v => ['zh-Hant', 'zh-Hans', 'en'].forEach(lang =>
+    assert.ok(I18n.STRINGS['voice.preset.' + v.id][lang], v.id + lang)));
+});
+test('MoneyPrinterTurboEasy reference entry with risks, checked 2026-12-19', () => {
+  const easy = Core.PLATFORMS.find(pl => pl.name.includes('MoneyPrinterTurboEasy'));
+  assert.ok(easy, 'entry present');
+  assert.strictEqual(easy.url, 'https://github.com/yl365/MoneyPrinterTurboEasy');
+  assert.strictEqual(easy.warn, true);
+  ['Windows', '網盤', '共用', '未核實', '2026-12-19'].forEach(x =>
+    assert.ok((easy.strength + easy.limit).includes(x), x));
+  assert.ok(easy.license.includes('授權不明'));
+  const doc = fs.readFileSync(path.join(root, 'docs/PRODUCT_COMPARISON.md'), 'utf8');
+  ['MoneyPrinterTurboEasy', '2026-12-19', '授權不明', '共用內置'].forEach(x =>
+    assert.ok(doc.includes(x), 'comparison doc: ' + x));
+});
+test('stock + voice + no-ads UI wired, child mode hides stock card', () => {
+  const app = fs.readFileSync(path.join(root, 'js/app.js'), 'utf8');
+  ['stockKeywordsHtml', 'data-copy-stock', 'data-stock-search', 'data-stock-apply',
+   'stockSearch', 'resources.safety', 'stock.noSharedKey', 'data-voice-preset',
+   'voice.presetTitle', 'settings.noAds', 'data-interop-dl', 'config.toml'].forEach(x =>
+    assert.ok(app.includes(x), x));
+  assert.ok(app.includes("if (isChild()) return '';"), 'child guard present');
+  ['zh-Hant', 'zh-Hans', 'en'].forEach(lang => {
+    assert.ok(I18n.STRINGS['settings.noAds'][lang], lang);
+    assert.ok(I18n.STRINGS['resources.safety'][lang].includes('Pexels'), lang);
+  });
+  assert.ok(I18n.STRINGS['settings.noAds']['zh-Hant'].includes('冇廣告'));
 });
 
 console.log('Secret scan');

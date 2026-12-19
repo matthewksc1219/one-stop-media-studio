@@ -1,7 +1,7 @@
 /* One-Stop Media Studio — core logic (no DOM, testable in Node & browser) */
 (function (global) {
   'use strict';
-  var VERSION = '1.3.2';
+  var VERSION = '1.4.0';
   /* Agent slots: 5 by default (plenty with multi-role agents); users who need
      more can add slots up to 10, because different platforms have different
      strengths. Existing users with >5 keys keep them all. */
@@ -181,6 +181,17 @@
       roles: ['創意教練', '編劇', '分鏡', '審核'], purposes: ['script', 'review'],
       budget: ['free', 'low'], region: 'intl', card: 'maybe', difficulty: 2, pricing: 'free-tier', hkUnsupported: true,
       signupUrl: 'https://aistudio.google.com', keysUrl: 'https://aistudio.google.com/apikey', testPath: '/models' },
+    /* Stock libraries (v1.4.0, borrowed pattern from one-click short-video
+       tools): free API keys the user applies for themselves. We never embed
+       or share any built-in key — a shared key is a security / rate-limit
+       risk. purposes:['stock'] keeps them out of AI agent recommendations;
+       they only fill the 素材 (stock) slot. Licence terms: official sites. */
+    { id: 'pexels', label: 'Pexels（素材庫）', strength: '免費申請 API Key，影片同相片素材質素高、搜尋準', bestFor: '逐場配真實素材影片／相片', baseUrl: 'https://api.pexels.com/v1', chatModel: '', imageModel: '',
+      roles: ['素材'], purposes: ['stock'], budget: ['free', 'low'], region: 'intl', card: 'no', difficulty: 1, pricing: 'free-tier', kind: 'stock',
+      signupUrl: 'https://www.pexels.com/api/', keysUrl: 'https://www.pexels.com/api/', testPath: '/search?query=nature&per_page=1' },
+    { id: 'pixabay', label: 'Pixabay（素材庫）', strength: '免費申請 API Key，影片、相片、插圖選擇多', bestFor: '逐場配素材，插圖同相片都得', baseUrl: 'https://pixabay.com/api', chatModel: '', imageModel: '',
+      roles: ['素材'], purposes: ['stock'], budget: ['free', 'low'], region: 'intl', card: 'no', difficulty: 1, pricing: 'free-tier', kind: 'stock',
+      signupUrl: 'https://pixabay.com/api/docs/', keysUrl: 'https://pixabay.com/api/docs/', testPath: '' },
     { id: 'custom', label: '自訂（OpenAI 相容）', strength: '自己揀任何 OpenAI 相容供應商，彈性最大', bestFor: '進階用家自訂供應商', baseUrl: '', chatModel: '', imageModel: '',
       roles: ['通用'], purposes: ['all'], budget: ['free', 'low', 'pro'], region: 'hk', card: 'maybe', difficulty: 3, pricing: 'usage',
       signupUrl: '', keysUrl: '', testPath: '/models' }
@@ -490,7 +501,7 @@
       outputType: 'video', ageMode: 'adult', sen: false, mode: 'simple',
       idea: '', ideaSource: '', brief: { purpose: '社交短片', audience: '一般觀眾', durationSec: 60, aspect: '9:16', style: 'warm', imageUse: 'main', imageCount: 1 },
       characters: [], scenes: [], shots: [], ideas: [], imageItems: [],
-      settings: { fontScale: 1, contrast: false, reduceMotion: false, subtitles: true, music: 'generated', musicMood: 'warm' }
+      settings: { fontScale: 1, contrast: false, reduceMotion: false, subtitles: true, music: 'generated', musicMood: 'warm', voicePreset: 'normal' }
     };
     if (partial) Object.keys(partial).forEach(function (k) { p[k] = partial[k]; });
     return p;
@@ -571,6 +582,87 @@
       if (SCENE_KEYWORDS[i].keys.some(function (k) { return text.indexOf(k) >= 0; })) return SCENE_KEYWORDS[i];
     }
     return { scene: 'meadow', en: 'open meadow, soft daylight, hopeful atmosphere' };
+  }
+
+  /* ---------- stock keywords (v1.4.0) ----------
+     Borrowed pattern from one-click short-video tools: each scene gets
+     search keywords so real stock footage/photos can be matched per scene.
+     Our own implementation: Chinese scene words map to English search
+     terms (stock libraries search best in English). No built-in/shared
+     API key ever; users copy the keywords or use their own free key. */
+  var STOCK_KEYWORD_MAP = [
+    ['茶餐廳', 'hong kong cafe restaurant'], ['渡輪', 'ferry boat harbour'], ['圖書館', 'library books'],
+    ['小朋友', 'children playing'], ['婆婆', 'elderly woman smiling'], ['爺爺', 'elderly man smiling'],
+    ['長者', 'elderly people'], ['家庭', 'happy family home'], ['朋友', 'friends laughing'],
+    ['海邊', 'seaside beach waves'], ['沙灘', 'sandy beach ocean'], ['日落', 'sunset sky'],
+    ['日出', 'sunrise morning'], ['彩虹', 'rainbow after rain'], ['落雨', 'rain street umbrella'],
+    ['街道', 'city street people'], ['城市', 'city skyline'], ['鄉村', 'countryside village'],
+    ['山頂', 'mountain peak view'], ['森林', 'forest trees sunlight'], ['花園', 'garden flowers'],
+    ['天台', 'rooftop city view'], ['學校', 'school students classroom'], ['課室', 'classroom learning'],
+    ['市場', 'local market stalls'], ['雜貨店', 'small grocery shop'], ['小店', 'small shop owner'],
+    ['教堂', 'church interior light'], ['醫院', 'hospital care'], ['農場', 'farm field harvest'],
+    ['火車', 'train journey window'], ['飛機', 'airplane sky travel'], ['旅行', 'travel adventure'],
+    ['音樂', 'music playing instrument'], ['運動', 'sport exercise outdoor'], ['游水', 'swimming pool'],
+    ['跑步', 'running morning exercise'], ['食物', 'delicious food cooking'], ['煮食', 'cooking kitchen'],
+    ['咖啡', 'coffee cafe morning'], ['科技', 'technology computer screen'], ['電腦', 'computer working desk'],
+    ['手機', 'smartphone hand'], ['工作', 'office teamwork'], ['書', 'reading book cozy'],
+    ['貓', 'cat cute home'], ['狗', 'dog happy park'], ['鳥', 'birds flying sky'],
+    ['花', 'flowers blooming close up'], ['樹', 'green trees park'], ['種子', 'seedling growing hands'],
+    ['雪', 'snow winter landscape'], ['島', 'island ocean aerial'], ['橋', 'bridge over water'],
+    ['夜晚', 'night city lights'], ['星空', 'stars night sky'], ['燈', 'warm lamp light'],
+    ['笑', 'people smiling happy'], ['海', 'ocean waves'], ['山', 'mountains nature'],
+    ['雨', 'rain window'], ['夜', 'night lights'], ['船', 'boat sea']
+  ];
+  var STOCK_STOPWORDS = ['the', 'and', 'with', 'from', 'this', 'that', 'video', 'scene', 'shot', 'warm', 'gentle', 'hopeful', 'style', 'quality', 'aspect', 'ratio', 'text', 'watermark'];
+  function extractStockKeywords(text, max) {
+    var limit = max || 5;
+    var src = String(text || '');
+    var out = [];
+    function add(term) {
+      term = String(term || '').trim().toLowerCase();
+      if (term && out.indexOf(term) < 0 && out.length < limit) out.push(term);
+    }
+    /* Longest Chinese terms first so 茶餐廳 wins over generic matches. */
+    STOCK_KEYWORD_MAP.slice().sort(function (a, b) { return b[0].length - a[0].length; })
+      .forEach(function (pair) { if (src.indexOf(pair[0]) >= 0) add(pair[1]); });
+    /* English words already in the text (e.g. from prompts) are kept. */
+    (src.toLowerCase().match(/[a-z][a-z-]{2,}/g) || []).forEach(function (w) {
+      if (STOCK_STOPWORDS.indexOf(w) < 0) add(w);
+    });
+    if (!out.length) add(sceneTypeFor(src).en.split(',')[0]);
+    return out;
+  }
+  function stockKeywordsForProject(project) {
+    var p = project || {};
+    var items = p.outputType === 'image' ? (p.imageItems || []) : (p.shots || []);
+    return items.map(function (it, i) {
+      var keywords = extractStockKeywords(
+        [it.title, it.desc, it.narration, it.subtitle, p.idea].join(' '), 5);
+      return { index: i, title: it.title || '', keywords: keywords, query: keywords.join(' ') };
+    });
+  }
+  /* Official search pages only; the user searches/downloads themselves. */
+  function stockSearchUrls(query, kind) {
+    var q = encodeURIComponent(String(query || '').trim());
+    if (kind === 'photo') return {
+      pexels: 'https://www.pexels.com/search/' + q + '/',
+      pixabay: 'https://pixabay.com/images/search/' + q + '/'
+    };
+    return {
+      pexels: 'https://www.pexels.com/search/videos/' + q + '/',
+      pixabay: 'https://pixabay.com/videos/search/' + q + '/'
+    };
+  }
+
+  /* Narration voice presets for simple mode (v1.4.0): plain-language cards,
+     no jargon. Rate/pitch feed read-aloud preview and the config export. */
+  var VOICE_PRESETS = [
+    { id: 'slow', rate: 0.8, pitch: 0.95 },
+    { id: 'normal', rate: 1, pitch: 1 },
+    { id: 'fast', rate: 1.25, pitch: 1.05 }
+  ];
+  function voicePresetById(id) {
+    return VOICE_PRESETS.filter(function (v) { return v.id === id; })[0] || VOICE_PRESETS[1];
   }
 
   function buildPrompts(project, shot) {
@@ -678,16 +770,49 @@
       shots: (project.shots || []).map(function (s, i) { return { shot: i + 1, title: s.title, positive: s.imagePrompt, negative: s.negative, seed: s.seed, durationSec: s.durationSec }; })
     }, null, 2);
   }
+  /* MoneyPrinterTurbo config.toml template (v1.4.0): structure + subject +
+     per-scene stock keywords only. Every key field is exported EMPTY —
+     this function never receives or writes the user's keys. Field names
+     follow the common config layout; always diff against the official
+     config.example.toml of the version you install. */
+  function tomlString(v) {
+    return '"' + String(v == null ? '' : v).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/[\r\n]+/g, ' ') + '"';
+  }
   function moneyPrinterConfig(project) {
-    return [
-      '# MoneyPrinterTurbo 交接設定（貼入其 Web UI / config）',
-      'video_subject = "' + (project.idea || project.name).replace(/"/g, "'") + '"',
-      'video_aspect = "' + (project.brief.aspect === '9:16' ? '9:16' : project.brief.aspect === '1:1' ? '1:1' : '16:9') + '"',
+    var p = project || {};
+    var preset = voicePresetById(p.settings && p.settings.voicePreset);
+    var lines = [
+      '# MoneyPrinterTurbo config.toml 範本（由一站式製作中心匯出 v' + VERSION + '）',
+      '# ⚠️ 所有 Key 欄位故意留空：請填你自己申請嘅 Key，唔好用任何共用／內置 Key。',
+      '# ⚠️ 填咗 Key 之後，唔好分享呢個檔案、唔好上載去公開倉庫。',
+      '# 欄位名稱以你安裝版本嘅官方 config.example.toml 為準，貼入前逐項核對。',
+      '',
+      '[app]',
+      '# LLM（OpenAI 相容；例如通義 Qwen／阿里百煉，免費額度以官網為準）',
+      'llm_provider = "openai"',
+      'openai_api_key = ""',
+      'openai_base_url = ""',
+      'openai_model_name = ""',
+      '# 素材庫（免費申請自己嘅 Key；授權條款以 Pexels／Pixabay 官網為準）',
+      'pexels_api_keys = []',
+      'pixabay_api_keys = []',
+      '',
+      '[video]',
+      'video_subject = ' + tomlString(p.idea || p.name || ''),
+      'video_aspect = ' + tomlString(p.brief && p.brief.aspect === '9:16' ? '9:16' : p.brief && p.brief.aspect === '1:1' ? '1:1' : '16:9'),
       'video_language = "zh-HK"',
-      '# 旁白稿（逐句）',
-      (project.shots || []).map(function (s) { return '# ' + (s.narration || ''); }).join('\n'),
-      '# 注意：素材與 TTS 來源各自有條款，商用前請核查。'
-    ].join('\n');
+      'voice_rate = ' + preset.rate,
+      '',
+      '# 逐場素材關鍵詞（video_terms 參考；旁白稿喺下面）'
+    ];
+    stockKeywordsForProject(p).forEach(function (s, i) {
+      lines.push('# 第 ' + (i + 1) + ' 場 ' + String(s.title).replace(/[\r\n]+/g, ' ') +
+        '：video_terms = [' + s.keywords.map(tomlString).join(', ') + ']');
+    });
+    lines.push('', '# 旁白稿（逐句）');
+    (p.shots || []).forEach(function (s) { lines.push('# ' + String(s.narration || '').replace(/[\r\n]+/g, ' ')); });
+    lines.push('# 注意：素材與 TTS 來源各自有條款，商用前請逐項核查；唔好用來歷不明嘅 exe。');
+    return lines.join('\n');
   }
   function remotionProps(project) {
     return JSON.stringify({
@@ -719,6 +844,13 @@
     { name: 'Pictory / Fliki', step: '題目成片', route: '自帶帳戶', strength: '題目一鍵成片、素材庫配畫面', limit: '畫面多為素材片，獨特性較低', url: 'https://pictory.ai', license: '商業服務' },
     { name: 'HeyGen', step: '數字人主播', route: '專業付費', strength: 'AI 主播講稿', limit: '肖像授權同 AI 披露要做足', url: 'https://www.heygen.com', license: '商業服務' },
     { name: 'MoneyPrinterTurbo (GitHub)', step: '快速短片', route: '本地免費', strength: '題目→劇本→素材→TTS→字幕→成片一條龍、批量', limit: '素材與 TTS 來源各自條款', url: 'https://github.com/harry0703/MoneyPrinterTurbo', license: 'MIT（程式）；素材另計' },
+    /* Checked 2026-12-19. Design reference only: borrow the one-click /
+       keyword-stock / config pattern, never copy code (no licence found). */
+    { name: 'MoneyPrinterTurboEasy (GitHub)', step: '快速短片', route: '參考借鑑', warn: true,
+      strength: '一句話主題一鍵成片、免安裝綠色版 exe、config.toml 設定簡單、關鍵詞自動配 Pexels／Pixabay 素材、旁白語速音色可調、橫豎屏切換',
+      limit: '風險：只限 Windows exe、經網盤派發來歷要小心、倉庫冇 LICENSE 授權不明唔可抄碼、聲稱預設共用內置素材 Key（安全／限速風險，唔好學唔好用）、營銷案例聲稱未核實、冇全年齡／三語／私隱設計。查核日期 2026-12-19',
+      url: 'https://github.com/yl365/MoneyPrinterTurboEasy', license: '授權不明（冇 LICENSE 檔）；只借鑑模式，唔抄程式碼' },
+    { name: 'Pexels / Pixabay 素材庫', step: '素材配畫面', route: '免費優先', strength: '免費申請自己嘅 API Key，逐場關鍵詞配真實影片／相片素材', limit: '素材授權逐項睇，條款以官網為準；唔好用任何共用／內置 Key', url: 'https://www.pexels.com', license: '素材各自條款（以官網為準）' },
     { name: 'ComfyUI + Wan (GitHub)', step: '本地生圖生片', route: '本地 GPU', strength: '節點工作流、本地運行、私隱好', limit: '需要較高 VRAM；模型授權逐個唔同', url: 'https://github.com/comfyanonymous/ComfyUI', license: 'ComfyUI GPL-3.0；Wan Apache-2.0（以 repo 為準）' },
     { name: 'VideoLingo / Whisper (GitHub)', step: '字幕配音', route: '本地免費', strength: '字幕對齊、翻譯、配音、逐字時間戳', limit: '要自己安裝同調校', url: 'https://github.com/Huanshere/VideoLingo', license: '以 repo 為準' },
     { name: 'Remotion (GitHub)', step: '程式化渲染', route: '本地免費', strength: '用 React 模板批量出片', limit: '自訂授權，營利規模可能要付費公司授權', url: 'https://github.com/remotion-dev/remotion', license: '自訂授權（非 OSI）' }
@@ -914,6 +1046,9 @@
     recommendCombos: recommendCombos, routeTask: routeTask, TASK_ROLE: TASK_ROLE,
     UPLOAD_PLATFORMS: UPLOAD_PLATFORMS, recommendUpload: recommendUpload, buildUploadText: buildUploadText,
     splitProjectMedia: splitProjectMedia, mergeProjectMedia: mergeProjectMedia, projectHasInlineMedia: projectHasInlineMedia,
+    STOCK_KEYWORD_MAP: STOCK_KEYWORD_MAP, extractStockKeywords: extractStockKeywords,
+    stockKeywordsForProject: stockKeywordsForProject, stockSearchUrls: stockSearchUrls,
+    VOICE_PRESETS: VOICE_PRESETS, voicePresetById: voicePresetById,
     missingGuidance: missingGuidance, crc32: crc32, makeZip: makeZip, dataUrlToBytes: dataUrlToBytes
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

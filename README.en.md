@@ -90,7 +90,14 @@ Don't want scripts, images or recordings sent to the cloud? The studio now inclu
 
 See [docs/PRODUCT_COMPARISON.md](docs/PRODUCT_COMPARISON.md) for the item-by-item comparison.
 
-## No-ads edition (v1.3.2)
+## v1.4.0 Stock keywords + voice presets (pattern borrowed from MoneyPrinterTurboEasy)
+
+- **Stock keywords**: each scene auto-extracts suggested search terms (Chinese scene words mapped to English). Copy them or open the official Pexels/Pixabay sites; or apply for your own free Pexels/Pixabay key slot (stored on your device only — this studio never embeds or shares any key) and search in-app, then open the official page to check the licence and download. Without a key, local illustrations are used and honestly labelled.
+- **config.toml export**: interop export can copy/download a MoneyPrinterTurbo `config.toml` template (subject, aspect, voice rate, per-scene keywords; every key field left empty with a warning never to share a file containing keys) for advanced users who prefer the desktop tool.
+- **Voice preset cards**: three big simple-mode cards — slow and warm / normal / fast-paced — no jargon, tap to preview.
+- **Reference and safety**: the resource centre now covers MoneyPrinterTurboEasy (checked 2026-12-19): strengths, gaps and risks (Windows exe only, file-host distribution, unclear licence — no code copied, shared built-in key risk, unverified marketing claims). Avoid executables of unknown origin and shared keys; check each stock licence, official terms prevail.
+
+## No-ads edition (decided v1.3.2, kept in v1.4.0)
 
 This app is a no-ads edition: no ads are sold, no ad space is reserved, and every feature (including advanced mode) is open to everyone, with no paywall. No-ads edition, free, and open for anyone to use. See [docs/MONETIZATION.md](docs/MONETIZATION.md).
 

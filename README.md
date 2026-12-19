@@ -82,7 +82,14 @@
 
 產品逐項比較見 [docs/PRODUCT_COMPARISON.md](docs/PRODUCT_COMPARISON.md)。
 
-## 冇廣告版（v1.3.2）
+## v1.4.0 素材關鍵詞＋旁白預設（借鑑 MoneyPrinterTurboEasy 模式）
+
+- **素材關鍵詞**：每一場自動抽建議搜尋詞（中文場景詞轉英文），一鍵複製或去 Pexels／Pixabay 官方網站搵素材；亦可免費申請自己嘅 Pexels／Pixabay Key 槽位（Key 只存裝置，中心唔內置唔共用任何 Key），喺中心直接搜尋，撳去官方頁面睇授權同下載。冇 Key 就用本機插圖，誠實標示。
+- **config.toml 匯出**：互通匯出可複製／下載 MoneyPrinterTurbo `config.toml` 範本（主題、比例、旁白語速、逐場關鍵詞；所有 Key 欄位留空並警告唔好分享含 Key 檔案），畀想用桌面版嘅進階用家。
+- **旁白預設卡**：一般模式三張大卡——慢慢講（信任感動）／正常講／快節奏，唔使識術語，撳完即試聽。
+- **參考同安全**：平台資源中心加入 MoneyPrinterTurboEasy（2026-12-19 查核）強項、缺口同風險（只限 Windows exe、網盤派發、授權不明唔抄碼、共用內置 Key 風險、營銷聲稱未核實）；唔好用來歷不明 exe／共用 Key，素材授權逐項睇、條款以官網為準。
+
+## 冇廣告版（v1.3.2 定案，v1.4.0 沿用）
 
 本程式係冇廣告版：唔賣廣告、唔預留廣告位，全部功能（包括進階模式）開放任何人使用，唔設付費牆。冇廣告版、免費、任何人都可以用。詳見 [docs/MONETIZATION.md](docs/MONETIZATION.md)。
 

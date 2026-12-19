@@ -90,7 +90,14 @@
 
 产品逐项比较见 [docs/PRODUCT_COMPARISON.md](docs/PRODUCT_COMPARISON.md)。
 
-## 无广告版（v1.3.2）
+## v1.4.0 素材关键词＋旁白预设（借鉴 MoneyPrinterTurboEasy 模式）
+
+- **素材关键词**：每一场自动抽建议搜索词（中文场景词转英文），一键复制或去 Pexels／Pixabay 官方网站找素材；也可免费申请自己的 Pexels／Pixabay Key 槽位（Key 只存设备，中心不内置不共用任何 Key），在中心直接搜索，按去官方页面看授权和下载。没有 Key 就用本机插图，诚实标示。
+- **config.toml 导出**：互通导出可复制／下载 MoneyPrinterTurbo `config.toml` 模板（主题、比例、旁白语速、逐场关键词；所有 Key 字段留空并警告不要分享含 Key 文件），给想用桌面版的进阶用户。
+- **旁白预设卡**：一般模式三张大卡——慢慢讲（信任感动）／正常讲／快节奏，不用懂术语，按完即试听。
+- **参考和安全**：平台资源中心加入 MoneyPrinterTurboEasy（2026-12-19 查核）强项、缺口和风险（只限 Windows exe、网盘派发、授权不明不抄码、共用内置 Key 风险、营销声称未核实）；不要用来历不明 exe／共用 Key，素材授权逐项看、条款以官网为准。
+
+## 无广告版（v1.3.2 定案，v1.4.0 沿用）
 
 本程序是无广告版：不卖广告、不预留广告位，全部功能（包括进阶模式）开放任何人使用，不设付费墙。无广告版、免费、任何人都可以用。详见 [docs/MONETIZATION.md](docs/MONETIZATION.md)。
 

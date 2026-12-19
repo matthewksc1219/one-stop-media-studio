@@ -1,10 +1,10 @@
 {
-  "version": "1.3.2",
+  "version": "1.4.0",
   "released": "2026-12-19",
   "url": "https://github.com/matthewksc1219/one-stop-media-studio",
   "notes": {
-    "zh-Hant": "冇廣告版：唔賣廣告、唔預留廣告位，全部功能開放任何人使用。",
-    "zh-Hans": "无广告版：不卖广告、不预留广告位，全部功能开放任何人使用。",
-    "en": "No-ads edition: no ads sold, no ad space reserved, and every feature is open to everyone."
+    "zh-Hant": "素材關鍵詞配 Pexels／Pixabay（自帶免費 Key）、config.toml 匯出、旁白預設卡；冇廣告版沿用。",
+    "zh-Hans": "素材关键词配 Pexels／Pixabay（自带免费 Key）、config.toml 导出、旁白预设卡；无广告版沿用。",
+    "en": "Stock keywords for Pexels/Pixabay with your own free key, config.toml export, voice preset cards; no-ads edition kept."
   }
 }
