@@ -166,10 +166,3 @@ img,video,canvas,pre,table{max-width:100%}
 .badge.paid{background:#fdf3e0;color:#7c4a03;border:1px solid #e3c07a}
 body.contrast .badge{background:#fff;color:#000;border-color:#000}
 
-/* Ad demo slots (v1.3.1): clearly labelled placeholder, spacious, never blocks main actions */
-.adslot { margin: 28px 0 8px; padding: 18px 20px; border: 2px dashed var(--border, #c9c9c9); border-radius: 14px; background: transparent; }
-.adslot-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-.adslot-label { font-size: .85em; letter-spacing: .08em; opacity: .75; }
-.adslot-close { min-width: 44px; min-height: 44px; border: 1px solid var(--border, #c9c9c9); border-radius: 10px; background: transparent; cursor: pointer; font-size: 1em; }
-.adslot p { margin: 10px 0 0; }
-body.sen .adslot { display: none; }

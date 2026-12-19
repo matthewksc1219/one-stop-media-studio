@@ -204,7 +204,7 @@ test('provider links are official domains only', () => {
   });
   assert.strictEqual(Core.providerById('gemini').hkUnsupported, true);
 });
-test('version is 1.3.1', () => assert.strictEqual(Core.VERSION, '1.3.1'));
+test('version is 1.3.2', () => assert.strictEqual(Core.VERSION, '1.3.2'));
 test('recommended combos 1/3/5 with strengths split', () => {
   const combos = Core.recommendCombos({ region: 'hk', budget: 'low', tech: 'beginner' });
   assert.deepStrictEqual(combos.map(c => c.tier), ['free', 'privacy', 'balanced', 'pro']);
@@ -468,40 +468,26 @@ test('local UI wired: badge, install guide, no-key form, local/cloud column', ()
 });
 
 
-console.log('Monetization (v1.3.1)');
-test('ads hidden for child/elder/SEN/focus/premium/closed, shown for adult free', () => {
-  assert.strictEqual(Core.adsVisible({ ageMode: 'adult' }), true);
-  assert.strictEqual(Core.adsVisible({ ageMode: 'teen' }), true);
-  assert.strictEqual(Core.adsVisible({ ageMode: 'child' }), false);
-  assert.strictEqual(Core.adsVisible({ ageMode: 'elder' }), false);
-  assert.strictEqual(Core.adsVisible({ ageMode: 'adult', sen: true }), false);
-  assert.strictEqual(Core.adsVisible({ ageMode: 'adult', focus: true }), false);
-  assert.strictEqual(Core.adsVisible({ ageMode: 'adult', premium: true }), false);
-  assert.strictEqual(Core.adsVisible({ ageMode: 'adult', adsClosedSession: true }), false);
-  assert.strictEqual(Core.adNoticeKey({ ageMode: 'teen' }), 'ads.teenNote');
-  assert.strictEqual(Core.adNoticeKey({ ageMode: 'adult' }), 'ads.demoNote');
-});
-test('no fake publisher id, no external ad script, slots wired', () => {
-  assert.strictEqual(Core.MONETIZATION.adsenseClientId, '');
-  assert.deepStrictEqual(Core.MONETIZATION.adSlots, ['home-bottom', 'done']);
-  const all = ['index.html', 'js/app.js', 'js/core.js', 'js/media.js', 'css/app.css', 'sw.js']
+console.log('No-ads edition (v1.3.2)');
+test('no ad slots, ad config or paid no-ads toggle in code', () => {
+  assert.strictEqual(Core.MONETIZATION, undefined);
+  assert.strictEqual(Core.adsVisible, undefined);
+  assert.strictEqual(Core.adNoticeKey, undefined);
+  const code = ['index.html', 'js/app.js', 'js/core.js', 'js/i18n.js', 'js/media.js', 'css/app.css', 'sw.js']
     .map(f => fs.readFileSync(path.join(root, f), 'utf8')).join('\n');
-  assert.ok(!/ca-pub-\d+/.test(all), 'fake publisher id found');
-  assert.ok(!/googlesyndication|pagead2|adsbygoogle|doubleclick/i.test(all), 'real ad script found');
+  // Forbidden identifiers below appear only in this assertion list.
+  ['adSlotHtml', 'bindAdSlots', 'adsense', 'adSlots', 'data-ad-close', '.adslot',
+   'setPremium', 'premium.', "'ads.", 'adsClosed', '廣告示範', '示範位', '去廣告'].forEach(x =>
+    assert.ok(!code.includes(x), 'leftover: ' + x));
+  assert.ok(!/ca-pub-\d+/.test(code), 'fake publisher id found');
+  assert.ok(!/googlesyndication|pagead2|adsbygoogle|doubleclick/i.test(code), 'real ad script found');
+  // Advanced mode stays available (not behind any paywall).
   const app = fs.readFileSync(path.join(root, 'js/app.js'), 'utf8');
-  ['adSlotHtml', "adSlotHtml('home-bottom')", "adSlotHtml('done')", 'data-ad-close',
-   'setPremium', 'setFocus', 'adsClosed', 'premium.demoNote'].forEach(x => assert.ok(app.includes(x), x));
-  const css = fs.readFileSync(path.join(root, 'css/app.css'), 'utf8');
-  assert.ok(css.includes('.adslot'));
+  assert.ok(app.includes("settings.mode === 'advanced'"));
 });
-test('monetization strings trilingual + docs present', () => {
-  ['ads.label', 'ads.demoNote', 'ads.teenNote', 'ads.close', 'premium.title',
-   'premium.features', 'premium.toggle', 'premium.demoNote', 'settings.focus'].forEach(k => {
-    const e = I18n.STRINGS[k];
-    assert.ok(e && e['zh-Hant'] && e['zh-Hans'] && e.en, k);
-  });
+test('no-ads docs present in three languages', () => {
   const doc = fs.readFileSync(path.join(root, 'docs/MONETIZATION.md'), 'utf8');
-  ['繁體中文', '简体中文', 'English', 'AdSense', 'adsenseClientId'].forEach(x => assert.ok(doc.includes(x), x));
+  ['繁體中文', '简体中文', 'English', '冇廣告版', '无广告版', 'No-ads edition'].forEach(x => assert.ok(doc.includes(x), x));
 });
 
 console.log('Secret scan');

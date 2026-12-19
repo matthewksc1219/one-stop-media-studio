@@ -1,7 +1,7 @@
 /* One-Stop Media Studio — core logic (no DOM, testable in Node & browser) */
 (function (global) {
   'use strict';
-  var VERSION = '1.3.1';
+  var VERSION = '1.3.2';
   /* Agent slots: 5 by default (plenty with multi-role agents); users who need
      more can add slots up to 10, because different platforms have different
      strengths. Existing users with >5 keys keep them all. */
@@ -9,36 +9,8 @@
   var MAX_KEYS = 10;
 
 
-  /* Monetization (v1.3.1): free version may show ads, paid version removes
-     ads and adds advanced features. CURRENT STATE: demo slots only.
-     - adsenseClientId MUST stay empty until the owner (Kenny) personally
-       applies for a Google AdSense account, passes review, and approves
-       connecting real ads case by case. Never invent a publisher ID.
-     - No real ad script is loaded and no user data is collected or tracked
-       by the demo slots. Before real ads: add a privacy policy and consent
-       management, and handle business registration / tax for paid plans. */
-  var MONETIZATION = {
-    adsenseClientId: '',
-    adSlots: ['home-bottom', 'done'],
-    premiumDemo: true
-  };
-  /* Ad visibility rules (Kenny's standard):
-     - child mode: never show ads
-     - elder mode, SEN easy-read, focus mode: auto-hide
-     - premium (paid / demo toggle on): no ads
-     - closed this session: stay hidden until next visit
-     - teen: demo slot only, always non-personalized, with a notice */
-  function adsVisible(s) {
-    s = s || {};
-    if (s.premium) return false;
-    if (s.ageMode === 'child' || s.ageMode === 'elder') return false;
-    if (s.sen || s.focus) return false;
-    if (s.adsClosedSession) return false;
-    return true;
-  }
-  function adNoticeKey(s) {
-    return (s && s.ageMode === 'teen') ? 'ads.teenNote' : 'ads.demoNote';
-  }
+  /* No-ads edition (2026-12-19): never sells ads, reserves no ad space,
+     and every feature (including advanced mode) is open to everyone. */
 
   function uid(p) { return (p || 'id') + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8); }
   function clamp(n, a, b) { return Math.max(a, Math.min(b, n)); }
@@ -942,7 +914,7 @@
     recommendCombos: recommendCombos, routeTask: routeTask, TASK_ROLE: TASK_ROLE,
     UPLOAD_PLATFORMS: UPLOAD_PLATFORMS, recommendUpload: recommendUpload, buildUploadText: buildUploadText,
     splitProjectMedia: splitProjectMedia, mergeProjectMedia: mergeProjectMedia, projectHasInlineMedia: projectHasInlineMedia,
-    missingGuidance: missingGuidance, MONETIZATION: MONETIZATION, adsVisible: adsVisible, adNoticeKey: adNoticeKey, crc32: crc32, makeZip: makeZip, dataUrlToBytes: dataUrlToBytes
+    missingGuidance: missingGuidance, crc32: crc32, makeZip: makeZip, dataUrlToBytes: dataUrlToBytes
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   global.MediaCore = api;

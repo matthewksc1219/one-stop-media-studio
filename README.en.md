@@ -90,9 +90,9 @@ Don't want scripts, images or recordings sent to the cloud? The studio now inclu
 
 See [docs/PRODUCT_COMPARISON.md](docs/PRODUCT_COMPARISON.md) for the item-by-item comparison.
 
-## Free ads / paid no-ads (v1.3.1, placeholder architecture)
+## No-ads edition (v1.3.2)
 
-The free version will be supported by ads in future; the paid version has no ads and adds advanced features. Today's slots (home bottom, done page) are clearly labelled placeholders only: closable, never blocking main actions, loading no real ads, collecting no data, tracking nobody. Child mode never shows ads; elder, SEN easy-read and focus modes auto-hide them; teens see a non-personalized placeholder with a notice. Settings has a paid-version card and a demo no-ads switch (paid plans not open, no charge). Real ads require the owner to personally apply for AdSense, pass review and approve case by case; business registration and tax come before any charging. See [docs/MONETIZATION.md](docs/MONETIZATION.md).
+This app is a no-ads edition: no ads are sold, no ad space is reserved, and every feature (including advanced mode) is open to everyone, with no paywall. No-ads edition, free, and open for anyone to use. See [docs/MONETIZATION.md](docs/MONETIZATION.md).
 
 ## Development
 
