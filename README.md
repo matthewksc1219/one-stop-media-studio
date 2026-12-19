@@ -1,4 +1,4 @@
-# 一站式影片／圖片製作中心（One-Stop Media Studio）
+# 光鹽創作台（One-Stop Media Studio）— 一站式影片／圖片製作中心
 
 由一句想法，到圖片同影片，一步一步嚟。純前端靜態 Web App，零外部依賴、零 CDN，可離線開啟，項目只存你部裝置。
 

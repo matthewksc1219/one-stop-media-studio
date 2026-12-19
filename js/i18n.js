@@ -2,7 +2,7 @@
 (function (global) {
   'use strict';
   var STRINGS = {
-    'app.title': { 'zh-Hant': '一站式影片／圖片製作中心', 'zh-Hans': '一站式影片／图片制作中心', en: 'One-Stop Media Studio' },
+    'app.title': { 'zh-Hant': '光鹽創作台', 'zh-Hans': '光盐创作台', en: 'One-Stop Media Studio' },
     'app.tagline': { 'zh-Hant': '由一句想法，到圖片同影片，一步一步嚟', 'zh-Hans': '由一句话想法，到图片和影片，一步一步来', en: 'From one idea to images and video, step by step' },
     'nav.home': { 'zh-Hant': '主頁', 'zh-Hans': '主页', en: 'Home' },
     'nav.create': { 'zh-Hant': '開始製作', 'zh-Hans': '开始制作', en: 'Create' },

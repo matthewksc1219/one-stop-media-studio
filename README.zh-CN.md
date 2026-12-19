@@ -1,4 +1,4 @@
-# 一站式影片／图片制作中心（One-Stop Media Studio）
+# 光盐创作台（One-Stop Media Studio）— 一站式影片／图片制作中心
 
 由一句话想法，到图片和影片，一步一步来。纯前端静态 Web App，零外部依赖、零 CDN，可离线打开，项目只存在你的设备。
 
